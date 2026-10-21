@@ -584,6 +584,8 @@ await recorder.resume()
 recorder.end()
 ```
 
+> **SDK ≤ 1.7.0:** those versions do not forward `connectionProvider` from `ScribeRecorder` to its stream client, so the example above throws `ticketProvider is required`. On 1.7.0 or earlier, pass the split seams instead — `allocateProvider: sid => …` returning `{ host, expiresAt }` and `ticketProvider: sid => …` returning `{ ticket }` — backed by the same authenticated backend route(s). Releases after 1.7.0 accept `connectionProvider` as shown.
+
 Apply the application authentication and CSRF controls from §6 to the backend route. The recorder uses the same connection-provider seam as `ScribeStreamClient`; reconnecting obtains a fresh allocation and attach ticket. Ending the audio stream does not establish that an asynchronous note is ready or has been reviewed and finalized.
 
 ---

@@ -107,6 +107,11 @@ export class ScribeRecorder {
 
     const clientOptions: ScribeStreamClientOptions = {
       sessionId: opts.sessionId,
+      // All three connection modes pass through: unified connectionProvider,
+      // static host + ticket, or the split allocate + ticket seams.
+      connectionProvider: opts.connectionProvider,
+      host: opts.host,
+      ticket: opts.ticket,
       ticketProvider: opts.ticketProvider,
       allocateProvider: opts.allocateProvider,
       webSocketFactory: opts.webSocketFactory,

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ScribeRecorder` now forwards `connectionProvider` (and static `host` +
+  `ticket`) to its `ScribeStreamClient`. Previously only the split
+  `allocateProvider` + `ticketProvider` seams were forwarded, so
+  `new ScribeRecorder({ connectionProvider })` — the integration guide §7
+  example — threw `ticketProvider is required`. Affects versions up to and
+  including 1.7.0; on those, pass the split providers instead.
+
 ### Changed
 
 - **Breaking:** `createSession` (and `ServerScribeClient.createSession`) now
