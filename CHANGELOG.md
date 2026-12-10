@@ -22,10 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Couples note templates (Scribe API phase 186): `NoteTemplate` gains
   `amd-couples-intake`, `amd-couples-intake-ip`, `amd-couples-progress` and
   `amd-couples-progress-ip`; `VisitType` gains `couples-intake` and
-  `couples-follow-up`. The vendored spec also picks up the other schema changes
-  already merged in the Scribe API since the last sync: `SessionMode` gains
-  `vonage` plus the Vonage session and archive-event schemas/paths, and the
-  `ExternalNoteTemplateId` / `ExternalVisitTypeId` enums.
+  `couples-follow-up`.
+- `listSessions` forwards the new `status` filter (`ListSessionsParams.status`,
+  one or more of `in-progress` | `in-review` | `completed` | `failed`) as a
+  repeated query parameter.
+- The vendored spec also picks up the other schema changes already merged in
+  the Scribe API since the last sync: the Vonage session and archive-event
+  schemas/paths and the `ExternalNoteTemplateId` / `ExternalVisitTypeId` enums.
+  These are spec/generated types only: there is no Vonage client method or
+  named type export yet.
+
+### Changed
+
+- **Potentially breaking for exhaustive switches:** `SessionMode` (and so
+  `SessionResponse.mode`) gains `vonage`. A consumer with an exhaustive
+  `switch (session.mode)` needs a `vonage` branch.
 - Clinician-editable session times (Scribe API phase 114): `SessionResponse`
   and `AppointmentSession` gain `effective_started_at`,
   `effective_started_at_edited`, `effective_ended_at` and

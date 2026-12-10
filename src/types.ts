@@ -58,7 +58,7 @@ export type ArtifactAvailabilityResponse = Schemas['ArtifactAvailabilityResponse
  * `mode` on this endpoint is rejected with a `use_zoom_endpoint` 422 error.
  *
  * Session-owned note-generation fields — `first_name`, `last_name`, `visit_type`
- * (free text) and `note_template` (a {@link NoteTemplate}) — are all optional and
+ * (a {@link VisitType}) and `note_template` (a {@link NoteTemplate}) — are all optional and
  * feed downstream note generation. They can also be changed later via
  * {@link ScribeClient.updateSession}.
  */
@@ -103,7 +103,8 @@ export type ErrorResponseBody = Schemas['ErrorResponse']
  * Query params for {@link ScribeClient.listSessions} — `limit` (page size),
  * `continuation_token` (opaque cursor from a prior page's response), and the
  * optional half-open created-at window `created_after` (inclusive) /
- * `created_before` (exclusive) ISO date-time bounds. All optional; derived from
+ * `created_before` (exclusive) ISO date-time bounds, and a `status` filter (one
+ * or more session statuses, sent as a repeated parameter). All optional; derived from
  * the generated `list-sessions` operation. The
  * generated `continuation_token` is `unknown` (the spec gives it no type), so
  * it is narrowed to `string | number | null` here — staging returns the cursor

@@ -318,6 +318,25 @@ describe('listSessions', () => {
     expect(calls[0]!.url).toBe(`${BASE}/v1/${WS}/sessions?limit=2`)
   })
 
+  it('sends the status filter as a repeated query parameter', async () => {
+    const { fetch, calls } = mockFetch([{ status: 200, body: { items: [], has_more: false } }])
+    await client(fetch).listSessions({ limit: 2, status: ['in-review', 'completed'] })
+    expect(calls[0]!.url).toBe(
+      `${BASE}/v1/${WS}/sessions?status=in-review&status=completed&limit=2`
+    )
+  })
+
+  it('omits a null or empty status filter', async () => {
+    const { fetch, calls } = mockFetch([
+      { status: 200, body: { items: [], has_more: false } },
+      { status: 200, body: { items: [], has_more: false } },
+    ])
+    await client(fetch).listSessions({ status: null })
+    await client(fetch).listSessions({ status: [] })
+    expect(calls[0]!.url).toBe(`${BASE}/v1/${WS}/sessions`)
+    expect(calls[1]!.url).toBe(`${BASE}/v1/${WS}/sessions`)
+  })
+
   it('maps 403 to PermissionError', async () => {
     const { fetch } = mockFetch([{ status: 403, body: { message: 'wrong workspace' } }])
     await expect(client(fetch).listSessions()).rejects.toBeInstanceOf(PermissionError)
@@ -636,6 +655,18 @@ describe('updateSession', () => {
     const { fetch, calls } = mockFetch([{ status: 200, body: { id: 'sess-1' } }])
     await client(fetch).updateSession('sess-1', { external_appointment_id: null })
     expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ external_appointment_id: null })
+  })
+
+  it('patches a couples visit type and note template', async () => {
+    const { fetch, calls } = mockFetch([{ status: 200, body: { id: 'sess-1' } }])
+    await client(fetch).updateSession('sess-1', {
+      visit_type: 'couples-follow-up',
+      note_template: 'amd-couples-progress-ip',
+    })
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+      visit_type: 'couples-follow-up',
+      note_template: 'amd-couples-progress-ip',
+    })
   })
 
   it('patches the session note-gen fields (first/last name, visit type, note template)', async () => {
