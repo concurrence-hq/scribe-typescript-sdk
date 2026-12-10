@@ -17,7 +17,7 @@ type Schemas = components['schemas']
 /** Lifecycle status of a scribe session. */
 export type SessionStatus = Schemas['SessionStatus']
 
-/** Modality of a scribe session: an in-person ("mic") recording or a Zoom meeting. */
+/** Modality of a scribe session: an in-person ("mic") recording, a Zoom meeting, or a Vonage call. */
 export type SessionMode = Schemas['SessionMode']
 
 /**
@@ -32,7 +32,7 @@ export type NoteTemplate = Schemas['NoteTemplate']
 /**
  * The clinical visit type a session is scribed for (`VisitType`) — one of
  * `psych-intake` | `psych-follow-up` | `therapy-intake` | `therapy-follow-up` |
- * `medical`. A session-owned setting: choose it at
+ * `couples-intake` | `couples-follow-up`. A session-owned setting: choose it at
  * {@link ScribeClient.createSession} / {@link ScribeClient.createZoomSession} or
  * change it later via {@link ScribeClient.updateSession}; it feeds note
  * generation and seeds the session's checklist server-side.

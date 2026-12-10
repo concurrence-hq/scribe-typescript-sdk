@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Couples note templates (Scribe API phase 186): `NoteTemplate` gains
+  `amd-couples-intake`, `amd-couples-intake-ip`, `amd-couples-progress` and
+  `amd-couples-progress-ip`; `VisitType` gains `couples-intake` and
+  `couples-follow-up`. The vendored spec also picks up the other schema changes
+  already merged in the Scribe API since the last sync: `SessionMode` gains
+  `vonage` plus the Vonage session and archive-event schemas/paths, and the
+  `ExternalNoteTemplateId` / `ExternalVisitTypeId` enums.
 - Clinician-editable session times (Scribe API phase 114): `SessionResponse`
   and `AppointmentSession` gain `effective_started_at`,
   `effective_started_at_edited`, `effective_ended_at` and

@@ -15,6 +15,7 @@ import type {
   CreateSessionRequest,
   NoteTemplate,
   UpdateSessionRequest,
+  VisitType,
 } from '../src/types'
 import { mockFetch, rejectingFetch } from './test-helpers'
 
@@ -113,6 +114,10 @@ describe('createSession', () => {
       'amd-therapy-intake-ip',
       'amd-therapy-progress',
       'amd-therapy-progress-ip',
+      'amd-couples-intake',
+      'amd-couples-intake-ip',
+      'amd-couples-progress',
+      'amd-couples-progress-ip',
     ]
     for (const note_template of templates) {
       const { fetch, calls } = mockFetch([{ status: 201, body: { id: 'sess-1' } }])
@@ -120,6 +125,18 @@ describe('createSession', () => {
       expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
         timezone: 'America/New_York',
         note_template,
+      })
+    }
+  })
+
+  it('accepts the couples VisitType values on create', async () => {
+    const visitTypes: VisitType[] = ['couples-intake', 'couples-follow-up']
+    for (const visit_type of visitTypes) {
+      const { fetch, calls } = mockFetch([{ status: 201, body: { id: 'sess-1' } }])
+      await client(fetch).createSession({ timezone: 'America/New_York', visit_type })
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+        timezone: 'America/New_York',
+        visit_type,
       })
     }
   })
