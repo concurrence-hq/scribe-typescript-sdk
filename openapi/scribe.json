@@ -376,6 +376,127 @@
         "title": "AppointmentSession",
         "type": "object"
       },
+      "ArchiveEventRequest": {
+        "example": {
+          "duration": 328,
+          "event": "archive",
+          "id": "b40ef09b-3811-4726-b508-e41a0f96c68f",
+          "name": "external-visit-123",
+          "partnerId": 123456,
+          "status": "uploaded"
+        },
+        "properties": {
+          "duration": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration"
+          },
+          "event": {
+            "const": "archive",
+            "title": "Event",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "partnerId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partnerid"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ArchiveEventStatus"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "event",
+          "status"
+        ],
+        "title": "ArchiveEventRequest",
+        "type": "object"
+      },
+      "ArchiveEventStatus": {
+        "enum": [
+          "started",
+          "paused",
+          "stopped",
+          "uploaded",
+          "available",
+          "expired",
+          "failed"
+        ],
+        "type": "string"
+      },
       "ArtifactAvailability": {
         "enum": [
           "pending",
@@ -1843,6 +1964,91 @@
         "title": "CreateSessionRequest",
         "type": "object"
       },
+      "CreateVonageSessionRequest": {
+        "additionalProperties": false,
+        "example": {
+          "external_appointment_id": "external-visit-123",
+          "external_id": "external-visit-123",
+          "metadata": {},
+          "note_template": "ntpl_4c91e6ad",
+          "started_at": "2026-10-15T14:30:00Z",
+          "visit_type": "vtype_7f3a92bc"
+        },
+        "properties": {
+          "external_appointment_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "External Appointment Id",
+            "type": "string"
+          },
+          "external_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "External Id",
+            "type": "string"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional patient first name; omit if not needed.",
+            "title": "First Name"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional patient last name; omit if not needed.",
+            "title": "Last Name"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          },
+          "note_template": {
+            "$ref": "#/components/schemas/ExternalNoteTemplateId",
+            "description": "External note-template identifier; it must match the selected visit type."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional actual visit start time in ISO 8601 UTC; defaults to session creation time.",
+            "title": "Started At"
+          },
+          "visit_type": {
+            "$ref": "#/components/schemas/ExternalVisitTypeId",
+            "description": "External visit-type identifier mapped to therapy or intake."
+          }
+        },
+        "required": [
+          "external_id",
+          "external_appointment_id",
+          "visit_type",
+          "note_template"
+        ],
+        "title": "CreateVonageSessionRequest",
+        "type": "object"
+      },
       "ErrorDetail": {
         "properties": {
           "field": {
@@ -1901,6 +2107,20 @@
         ],
         "title": "ErrorResponse",
         "type": "object"
+      },
+      "ExternalNoteTemplateId": {
+        "enum": [
+          "ntpl_4c91e6ad",
+          "ntpl_6e2b18f4"
+        ],
+        "type": "string"
+      },
+      "ExternalVisitTypeId": {
+        "enum": [
+          "vtype_7f3a92bc",
+          "vtype_2c4e81ad"
+        ],
+        "type": "string"
       },
       "FieldValueSource": {
         "enum": [
@@ -2328,6 +2548,14 @@
           "generation_status": {
             "$ref": "#/components/schemas/NoteGenerationReadStatus"
           },
+          "prior_diagnoses": {
+            "description": "Diagnoses on the patient's signed prior EHR notes, newest first, each code once — offered in the diagnosis picker. Empty unless carry_forward_status is ok.",
+            "items": {
+              "$ref": "#/components/schemas/PriorDiagnosisResponse"
+            },
+            "title": "Prior Diagnoses",
+            "type": "array"
+          },
           "session_id": {
             "anyOf": [
               {
@@ -2418,14 +2646,6 @@
           },
           "writeback_status": {
             "$ref": "#/components/schemas/WritebackStatus"
-          },
-          "prior_diagnoses": {
-            "description": "Diagnoses on the patient's signed prior EHR notes, newest first, each code once — offered in the diagnosis picker. Empty unless carry_forward_status is ok.",
-            "items": {
-              "$ref": "#/components/schemas/PriorDiagnosisResponse"
-            },
-            "title": "Prior Diagnoses",
-            "type": "array"
           }
         },
         "required": [
@@ -2531,7 +2751,11 @@
           "amd-therapy-intake",
           "amd-therapy-intake-ip",
           "amd-therapy-progress",
-          "amd-therapy-progress-ip"
+          "amd-therapy-progress-ip",
+          "amd-couples-intake",
+          "amd-couples-intake-ip",
+          "amd-couples-progress",
+          "amd-couples-progress-ip"
         ],
         "type": "string"
       },
@@ -2677,10 +2901,11 @@
         "type": "object"
       },
       "SessionMode": {
-        "description": "Modality of a scribe session: an in-person (\"mic\") recording or a Zoom meeting.",
+        "description": "Modality of a scribe session.",
         "enum": [
           "in_person",
-          "zoom"
+          "zoom",
+          "vonage"
         ],
         "title": "SessionMode",
         "type": "string"
@@ -3425,9 +3650,107 @@
           "psych-intake",
           "psych-follow-up",
           "therapy-intake",
-          "therapy-follow-up"
+          "therapy-follow-up",
+          "couples-intake",
+          "couples-follow-up"
         ],
         "type": "string"
+      },
+      "VonageSessionResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "external_appointment_id": {
+            "title": "External Appointment Id",
+            "type": "string"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
+          },
+          "mode": {
+            "const": "vonage",
+            "title": "Mode",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "visit_type": {
+            "title": "Visit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "mode",
+          "external_appointment_id",
+          "first_name",
+          "last_name",
+          "visit_type",
+          "started_at",
+          "ended_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "VonageSessionResponse",
+        "type": "object"
       },
       "WritebackStatus": {
         "enum": [
@@ -4318,6 +4641,13 @@
         "title": "ZoomSessionResponse",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "VonageCallbackBearer": {
+        "description": "Short-lived JWT signed with the configured Vonage callback secret.",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
@@ -4721,6 +5051,34 @@
                 }
               ],
               "title": "Created Before"
+            }
+          },
+          {
+            "description": "Only return sessions in these statuses. Repeat the parameter to match several, e.g. `?status=in-review&status=completed`. Cancelled sessions are never listed.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "in-progress",
+                      "in-review",
+                      "completed",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only return sessions in these statuses. Repeat the parameter to match several, e.g. `?status=in-review&status=completed`. Cancelled sessions are never listed.",
+              "title": "Status"
             }
           }
         ],
@@ -7856,6 +8214,160 @@
         "summary": "Resume Zoom Bot",
         "tags": [
           "Zoom"
+        ]
+      }
+    },
+    "/v1/{workspace_id}/vonage/archive-events": {
+      "post": {
+        "operationId": "receive-vonage-archive-event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Callback authentication failed."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The authenticated callback project does not match the workspace."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The archive cannot resolve a processable Scribe session."
+          }
+        },
+        "security": [
+          {
+            "VonageCallbackBearer": []
+          }
+        ],
+        "summary": "Receive Archive Event",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/v1/{workspace_id}/vonage/sessions": {
+      "post": {
+        "operationId": "create-vonage-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVonageSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VonageSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bearer token is absent or invalid."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The provider is outside this workspace or lacks scope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The external visit ID conflicts with an existing session."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Create Session",
+        "tags": [
+          "Sessions"
         ]
       }
     },

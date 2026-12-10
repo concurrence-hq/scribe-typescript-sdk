@@ -194,13 +194,18 @@ export class ScribeClient {
    * Optionally filter by creation time with `created_after` (inclusive) and
    * `created_before` (exclusive) — ISO date-time bounds forming a half-open
    * window `[created_after, created_before)`; either may be given alone.
+   * Optionally filter by `status` (one or more of `in-progress` | `in-review` |
+   * `completed` | `failed`), sent as a repeated query parameter.
    */
   async listSessions(
     params: ListSessionsParams = {},
     options?: CallOptions
   ): Promise<SessionListResponse> {
     const workspaceId = this.resolveWorkspaceId(options)
-    const query: Record<string, string | number | boolean | undefined> = {}
+    const query: Record<string, string | number | boolean | readonly string[] | undefined> = {}
+    if (params.status != null && params.status.length > 0) {
+      query.status = params.status
+    }
     if (params.limit !== undefined) {
       query.limit = params.limit
     }

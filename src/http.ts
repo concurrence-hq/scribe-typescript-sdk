@@ -28,7 +28,8 @@ export interface ScribeClientConfig {
 export interface RequestOptions {
   method: string
   path: string
-  query?: Record<string, string | number | boolean | undefined>
+  /** Query params; an array value is sent as a repeated parameter (`?k=a&k=b`). */
+  query?: Record<string, string | number | boolean | readonly string[] | undefined>
   body?: unknown
   /** Caller abort signal for cancellation. Combined with `timeoutMs` if both set. */
   signal?: AbortSignal
@@ -180,7 +181,11 @@ export class HttpClient {
     if (query) {
       const params = new URLSearchParams()
       for (const [key, value] of Object.entries(query)) {
-        if (value !== undefined) {
+        if (Array.isArray(value)) {
+          for (const item of value as readonly string[]) {
+            params.append(key, item)
+          }
+        } else if (value !== undefined) {
           params.append(key, String(value))
         }
       }
