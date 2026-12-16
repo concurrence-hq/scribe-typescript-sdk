@@ -243,6 +243,11 @@ await recorder.resume() // re-opens the mic
 recorder.end() // stop the mic + finalize + clean close
 ```
 
+`ScribeRecorder` accepts the same three connection modes as `ScribeStreamClient`
+— `connectionProvider` (preferred), the split `allocateProvider` +
+`ticketProvider` shown above, or a static `host` + `ticket`. (SDK ≤ 1.7.0 only
+forwarded the split seams; use them on those versions.)
+
 On reconnect the mic keeps running — the client re-allocates, re-mints a ticket,
 and resends unacked audio while the recorder keeps feeding new chunks. The
 recorder state matrix is `idle → recording ⇄ paused → ended` (plus `failed`,

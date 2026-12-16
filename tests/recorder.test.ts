@@ -8,6 +8,7 @@ import type {
   ScribeStreamClientLike,
 } from '../src/recorder'
 import type { ScribeStreamClientOptions, ScribeStreamState } from '../src/stream-client'
+import { MockWs } from './mock-ws'
 
 /** A fake phase-15 client capturing the wired callbacks + recording every call. */
 class FakeClient implements ScribeStreamClientLike {
@@ -173,6 +174,41 @@ describe('ScribeRecorder', () => {
     expect(passed.sessionId).toBe('sess-9')
     expect(passed.ticketProvider).toBe(ticketProvider)
     expect(passed.allocateProvider).toBe(allocateProvider)
+  })
+
+  it('passes connectionProvider and static host + ticket through to the client', () => {
+    const connectionProvider = vi.fn(async () => ({ host: 'h', ticket: 't' }))
+    const clientFactory = vi.fn((opts: ScribeStreamClientOptions) => new FakeClient(opts))
+    new ScribeRecorder({ sessionId: 'sess-9', connectionProvider, clientFactory })
+    new ScribeRecorder({ sessionId: 'sess-9', host: 'gs-1', ticket: 'tk', clientFactory })
+    expect(clientFactory.mock.calls[0]![0].connectionProvider).toBe(connectionProvider)
+    expect(clientFactory.mock.calls[1]![0].host).toBe('gs-1')
+    expect(clientFactory.mock.calls[1]![0].ticket).toBe('tk')
+  })
+
+  it('works with only connectionProvider against the real stream client (integration guide §7)', async () => {
+    MockWs.reset()
+    const connectionProvider = vi.fn(async (sessionId: string) => ({
+      host: `host-${sessionId}`,
+      ticket: 'ticket-1',
+    }))
+    let mic!: FakeMic
+    const recorder = new ScribeRecorder({
+      sessionId: 'sess-7',
+      connectionProvider,
+      webSocketFactory: (url, protocols) => new MockWs(url, protocols),
+      captureFactory: opts => {
+        mic = new FakeMic(opts)
+        return mic
+      },
+    })
+    await recorder.start()
+    const ws = MockWs.last()
+    expect(connectionProvider).toHaveBeenCalledWith('sess-7')
+    expect(ws.protocols).toEqual(['auth', 'ticket-1'])
+    expect(ws.url).toBe('wss://host-sess-7/agent/stream/connect?session_id=sess-7')
+    expect(mic.startCount).toBe(1)
+    recorder.destroy()
   })
 
   it('start() connects the client and starts the mic (idle → recording)', async () => {
