@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AudioCapture,
   captureStreamsForMode,
@@ -28,9 +28,17 @@ function makeFakePipeline() {
 }
 
 describe('estimateChunkCaptureTime', () => {
+  const NOW = Date.parse('2026-12-17T20:00:00.000Z')
   const perf = { timeOrigin: 1_800_000_000_000, now: () => 5_000 }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
-  it('maps the first frame through the audio clock, less output latency', () => {
+  it('maps the first frame through the audio clock, less output latency, onto Date.now()', () => {
     const clock = {
       currentTime: 10,
       outputLatency: 0.02,
@@ -38,45 +46,36 @@ describe('estimateChunkCaptureTime', () => {
       getOutputTimestamp: () => ({ contextTime: 9.98, performanceTime: 5_000 }),
     }
     // first frame = 10 - 4096/16000 s = 9.744 s context time
-    // = timeOrigin + 5000 + (9.744 - 9.98) * 1000 - 20
-    expect(estimateChunkCaptureTime(clock, 4096, 16000, perf)).toBeCloseTo(
-      1_800_000_000_000 + 5_000 - 236 - 20,
-      6
-    )
+    // -> perf 5000 + (9.744 - 9.98) * 1000 - 20 = 4744; age = 5000 - 4744 = 256 ms
+    expect(estimateChunkCaptureTime(clock, 4096, 16000, perf)).toBeCloseTo(NOW - 256, 6)
   })
 
-  it('falls back to performance.timeOrigin + now() minus the chunk duration without an audio clock', () => {
-    expect(estimateChunkCaptureTime(undefined, 1600, 16000, perf)).toBe(
-      1_800_000_000_000 + 5_000 - 100
-    )
+  it('stays on the wall clock even when performance.timeOrigin has drifted', () => {
+    const drifted = { timeOrigin: 1_000, now: () => 5_000 }
+    const clock = {
+      currentTime: 10,
+      getOutputTimestamp: () => ({ contextTime: 10, performanceTime: 5_000 }),
+    }
+    expect(estimateChunkCaptureTime(clock, 1600, 16000, drifted)).toBeCloseTo(NOW - 100, 6)
+  })
+
+  it('falls back to Date.now() minus the chunk duration without an audio clock', () => {
+    expect(estimateChunkCaptureTime(undefined, 1600, 16000, perf)).toBe(NOW - 100)
     // getOutputTimestamp before output starts reports performanceTime 0.
     const notStarted = {
       currentTime: 0,
       getOutputTimestamp: () => ({ contextTime: 0, performanceTime: 0 }),
     }
-    expect(estimateChunkCaptureTime(notStarted, 1600, 16000, perf)).toBe(
-      1_800_000_000_000 + 5_000 - 100
-    )
+    expect(estimateChunkCaptureTime(notStarted, 1600, 16000, perf)).toBe(NOW - 100)
+    expect(estimateChunkCaptureTime(undefined, 1600, 16000, null)).toBe(NOW - 100)
   })
 
-  it('distrusts an audio-clock estimate more than 1 s from the main-thread one', () => {
+  it('distrusts an audio-clock estimate more than 1 s from the chunk duration', () => {
     const skewed = {
       currentTime: 100,
       getOutputTimestamp: () => ({ contextTime: 10, performanceTime: 5_000 }),
     }
-    expect(estimateChunkCaptureTime(skewed, 1600, 16000, perf)).toBe(
-      1_800_000_000_000 + 5_000 - 100
-    )
-  })
-
-  it('falls back to Date.now() minus the chunk duration without performance', () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(2_000_000)
-    try {
-      expect(estimateChunkCaptureTime(undefined, 1600, 16000, null)).toBe(2_000_000 - 100)
-    } finally {
-      vi.useRealTimers()
-    }
+    expect(estimateChunkCaptureTime(skewed, 1600, 16000, perf)).toBe(NOW - 100)
   })
 })
 
@@ -120,11 +119,11 @@ describe('AudioCapture', () => {
       stopStreams: vi.fn(),
     })
     await capture.start()
-    const before = performance.timeOrigin + performance.now()
+    const before = Date.now()
     fake.processor.onaudioprocess!({
       inputBuffer: { getChannelData: () => new Float32Array(1600), sampleRate: 16000 },
     })
-    const after = performance.timeOrigin + performance.now()
+    const after = Date.now()
     expect(infos).toHaveLength(1)
     const capturedAt = infos[0]!.capturedAt
     // 1600 frames at 16 kHz = 100 ms before the callback.

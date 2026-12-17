@@ -270,10 +270,10 @@ recorder.end() // stop the mic + finalize + clean close
 
 On reconnect the mic keeps running — the client re-allocates, re-mints a ticket,
 and resends unacked audio while the recorder keeps feeding new chunks. Each
-chunk's capture time comes from the `AudioContext` clock, mapped to wall clock
-through `getOutputTimestamp()` and `performance.timeOrigin`
-(`estimateChunkCaptureTime`), so the stream's `capture_started_at` is not skewed
-by main-thread delays. `recorder.getCaptureStartedAt()` exposes it. The
+chunk's capture time comes from the `AudioContext` clock: `getOutputTimestamp()`
+places the chunk's first frame on the `performance` timeline, and its age is
+subtracted from `Date.now()` (`estimateChunkCaptureTime`).
+`recorder.getCaptureStartedAt()` exposes the resulting `capture_started_at`. The
 recorder state matrix is `idle → recording ⇄ paused → ended` (plus `failed`,
 e.g. the mic-permission-denied path, which also surfaces via `onError`).
 Lower-level building blocks are exported too: `floatToPcm16`, `STT_SAMPLE_RATE`,

@@ -52,8 +52,8 @@ const PCM16_BYTES_PER_MS = (STT_SAMPLE_RATE * 2) / 1000
 /** Per-chunk metadata accepted by {@link ScribeStreamClient.sendAudio}. */
 export interface SendAudioOptions {
   /**
-   * Wall-clock time (epoch ms, e.g. `performance.timeOrigin + <audio-clock
-   * time>`) of the chunk's FIRST sample. Only the chunk at byte 0 of the byte
+   * Wall-clock time (epoch ms, e.g. from `estimateChunkCaptureTime`) of the
+   * chunk's FIRST sample. Only the chunk at byte 0 of the byte
    * stream matters: it becomes the `capture_started_at` sent on the opening
    * `resume_from` frame. When omitted, the client estimates it as
    * `Date.now()` minus the chunk's duration (assuming the chunk was handed
@@ -414,7 +414,7 @@ export class ScribeStreamClient {
       // At offset 0 it also carries capture_started_at, which needs audio: with
       // none captured yet, defer the frame to the first sendAudio (the worker
       // binds its clock at the first audio chunk, so it still precedes it).
-      if (resumeFromOffset === 0 && this.captureStartedAtMs === null) {
+      if (resumeFromOffset === 0 && this.ring.sentBytes === 0) {
         this.openingFramePending = true
       } else {
         this.openingFramePending = false

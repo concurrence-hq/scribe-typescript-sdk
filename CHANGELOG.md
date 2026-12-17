@@ -30,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chunk duration. New `SendAudioOptions` type and `getCaptureStartedAt()` on the
   client and `ScribeRecorder`.
 - `AudioCapture` passes each chunk an `AudioChunkInfo { capturedAt }` taken from
-  the `AudioContext` clock (`getOutputTimestamp()` anchored to
-  `performance.timeOrigin`), and `ScribeRecorder` forwards it. The estimator is
+  the `AudioContext` clock (`getOutputTimestamp()` gives the first frame's age,
+  subtracted from `Date.now()`), and `ScribeRecorder` forwards it. The estimator is
   exported as `estimateChunkCaptureTime`.
 - REST: `TranscriptSegment.speech_started_at` (optional, nullable) from the
   Scribe API schema; `start_ms` / `end_ms` gain descriptions.

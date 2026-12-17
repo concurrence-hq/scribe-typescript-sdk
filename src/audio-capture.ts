@@ -151,11 +151,14 @@ const AUDIO_CLOCK_SANITY_MS = 1000
  * Preferred: the audio clock. `getOutputTimestamp()` correlates the
  * `AudioContext` timeline with the `performance` timeline, so the chunk's first
  * frame (`currentTime - frames / sampleRate` in context time) maps to
- * `performance.timeOrigin + performanceTime + (firstFrame - contextTime)`, less
- * `outputLatency` (the correlation is to play-out, the capture tap renders
- * ahead of it). Fallback (no audio clock, or it disagrees by more than 1 s):
- * `performance.timeOrigin + performance.now()` minus the chunk duration, and
- * `Date.now()` minus the duration without `performance`.
+ * `performanceTime + (firstFrame - contextTime)` on the performance timeline,
+ * less `outputLatency` (the correlation is to play-out, the capture tap renders
+ * ahead of it). Its age (`performance.now()` minus that) is subtracted from
+ * `Date.now()`: anchoring on `Date.now()` rather than `performance.timeOrigin`
+ * keeps the result on the real wall clock even when the monotonic performance
+ * clock has drifted from it (e.g. across a system sleep). Fallback (no audio
+ * clock, or it disagrees with the chunk duration by more than 1 s):
+ * `Date.now()` minus the chunk duration.
  */
 export function estimateChunkCaptureTime(
   audioClock: AudioClockLike | null | undefined,
@@ -163,17 +166,29 @@ export function estimateChunkCaptureTime(
   sampleRate: number,
   perf: PerformanceLike | null = globalThis.performance ?? null
 ): number {
-  const durationS = sampleRate > 0 ? frames / sampleRate : 0
-  const timeOrigin = perf?.timeOrigin
-  if (!perf || typeof timeOrigin !== 'number' || !(timeOrigin > 0)) {
-    return Date.now() - durationS * 1000
-  }
-  const mainThread = timeOrigin + perf.now() - durationS * 1000
+  const durationMs = sampleRate > 0 ? (frames / sampleRate) * 1000 : 0
+  return Date.now() - firstFrameAgeMs(audioClock, durationMs, sampleRate, perf)
+}
+
+/**
+ * How long ago (ms) the chunk's first frame was captured. The audio clock gives
+ * it precisely; without it (or when it disagrees by more than 1 s) it is the
+ * chunk duration.
+ */
+function firstFrameAgeMs(
+  audioClock: AudioClockLike | null | undefined,
+  durationMs: number,
+  sampleRate: number,
+  perf: PerformanceLike | null
+): number {
   if (
+    !perf ||
+    typeof perf.now !== 'function' ||
     typeof audioClock?.getOutputTimestamp !== 'function' ||
-    typeof audioClock.currentTime !== 'number'
+    typeof audioClock.currentTime !== 'number' ||
+    !(sampleRate > 0)
   ) {
-    return mainThread
+    return durationMs
   }
   try {
     const { contextTime, performanceTime } = audioClock.getOutputTimestamp()
@@ -182,20 +197,21 @@ export function estimateChunkCaptureTime(
       typeof performanceTime !== 'number' ||
       !(performanceTime > 0)
     ) {
-      return mainThread
+      return durationMs
     }
     const latency = audioClock.outputLatency
     const outputLatencyMs =
       typeof latency === 'number' && latency > 0 && Number.isFinite(latency) ? latency * 1000 : 0
-    const firstFrameContextTime = audioClock.currentTime - durationS
-    const fromAudioClock =
-      timeOrigin + performanceTime + (firstFrameContextTime - contextTime) * 1000 - outputLatencyMs
-    return Number.isFinite(fromAudioClock) &&
-      Math.abs(fromAudioClock - mainThread) <= AUDIO_CLOCK_SANITY_MS
-      ? fromAudioClock
-      : mainThread
+    const firstFrameContextTime = audioClock.currentTime - durationMs / 1000
+    // The first frame on the performance timeline, then its age relative to now.
+    const firstFramePerfMs =
+      performanceTime + (firstFrameContextTime - contextTime) * 1000 - outputLatencyMs
+    const age = perf.now() - firstFramePerfMs
+    return Number.isFinite(age) && age >= 0 && Math.abs(age - durationMs) <= AUDIO_CLOCK_SANITY_MS
+      ? age
+      : durationMs
   } catch {
-    return mainThread
+    return durationMs
   }
 }
 
