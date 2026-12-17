@@ -12,11 +12,12 @@
  *   client → worker:
  *     - binary PCM16 frames (ArrayBuffer)
  *     - text {type:"pause"|"resume"|"end"|"ping"}
- *     - opening text {type:"resume_from", acked_offset_bytes}  (0 on fresh)
+ *     - opening text {type:"resume_from", acked_offset_bytes, capture_started_at?}
+ *       (offset 0 on fresh; `capture_started_at` only when the offset is 0)
  *
  *   worker → client:
  *     - {type:"transcript_segment"|"interim_transcript", ordinal, speaker,
- *        text, final, timestamp}
+ *        text, final, timestamp, start_ms?, end_ms?, speech_started_at?}
  *     - {type:"ack", audio_offset_bytes}
  *     - {type:"pong"}
  *     - plus native server protocol pings (the browser auto-replies; nothing
@@ -112,6 +113,14 @@ export interface PingFrame {
 export interface ResumeFromFrame {
   type: 'resume_from'
   acked_offset_bytes: number
+  /**
+   * Client wall-clock time of the first captured sample of byte 0 of the
+   * current byte stream, ISO-8601 with milliseconds and a `Z` suffix. Sent only
+   * when `acked_offset_bytes` is 0 (the server ignores it on a reconnect past
+   * byte 0). The server anchors `speech_started_at` on it when plausible and
+   * falls back to its own arrival-derived bound otherwise.
+   */
+  capture_started_at?: string
 }
 export type ClientControlFrame = PauseFrame | ResumeFrame | EndFrame | PingFrame | ResumeFromFrame
 
@@ -122,7 +131,14 @@ export interface TranscriptSegmentFrame {
   speaker: string
   text: string
   final: boolean
-  timestamp?: number | null
+  /** Server receive time of the frame, ISO-8601 (kept for compatibility). */
+  timestamp?: string | null
+  /** Turn speech start, ms since the session's first audio sample (paused gaps included). */
+  start_ms?: number
+  /** Turn speech end on the same timeline as `start_ms`; always `>= start_ms`. */
+  end_ms?: number
+  /** Wall-clock time of the turn's speech start, ISO-8601 ms UTC with a `Z`. */
+  speech_started_at?: string
 }
 /** worker → client: a partial (interim) transcript segment. */
 export interface InterimTranscriptFrame {
@@ -131,7 +147,18 @@ export interface InterimTranscriptFrame {
   speaker: string
   text: string
   final?: boolean
-  timestamp?: number | null
+  /** Server receive time of the frame, ISO-8601 (kept for compatibility). */
+  timestamp?: string | null
+  /** Turn speech start, ms since the session's first audio sample (paused gaps included). */
+  start_ms?: number
+  /** Turn speech end on the same timeline as `start_ms`; always `>= start_ms`. */
+  end_ms?: number
+  /**
+   * Wall-clock time of the turn's speech start, ISO-8601 ms UTC with a `Z`. An
+   * interim sent while the server's anchor is still settling can carry a later
+   * value than its final.
+   */
+  speech_started_at?: string
 }
 /** worker → client: cumulative audio-byte ack. */
 export interface AckFrame {
@@ -156,5 +183,8 @@ export interface RawServerFrame {
   text?: unknown
   final?: unknown
   timestamp?: unknown
+  start_ms?: unknown
+  end_ms?: unknown
+  speech_started_at?: unknown
   audio_offset_bytes?: unknown
 }

@@ -7,6 +7,11 @@
  * so the buffer only ever holds *unacked* audio and is bounded by ack lag. On a
  * resumable reconnect we resend exactly the unacked chunks (MASTER decision 6:
  * only bytes past the acked offset are eligible for resend).
+ *
+ * There is deliberately NO capacity cap: unacked audio is never evicted. The
+ * server places transcript turns after a reconnect by mapping the replayed
+ * bytes onto its byte-counter timeline, which assumes every byte past the ack
+ * is replayed.
  */
 
 interface Chunk {

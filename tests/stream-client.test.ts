@@ -92,7 +92,7 @@ describe('ScribeStreamClient', () => {
     ).toThrow(/allocateProvider/)
   })
 
-  it('allocates + mints a ticket, opens the WS with ["auth", ticket], and sends resume_from 0', async () => {
+  it('allocates + mints a ticket, opens the WS with ["auth", ticket], and sends resume_from 0 before the first audio', async () => {
     const h = makeClient()
     await h.client.connect()
     const ws = MockWs.last()
@@ -104,7 +104,136 @@ describe('ScribeStreamClient', () => {
 
     ws.open()
     expect(h.client.getState()).toBe('streaming')
-    expect(ws.jsonSent()).toContainEqual({ type: 'resume_from', acked_offset_bytes: 0 })
+    // No audio yet: the offset-0 opening frame waits for the first chunk so it
+    // can carry capture_started_at.
+    expect(ws.jsonSent().filter(f => f.type === 'resume_from')).toEqual([])
+    h.client.sendAudio(pcm(320), { capturedAt: Date.parse('2026-12-17T20:00:00.250Z') })
+    expect(ws.jsonSent()).toContainEqual({
+      type: 'resume_from',
+      acked_offset_bytes: 0,
+      capture_started_at: '2026-12-17T20:00:00.250Z',
+    })
+    // The opening frame precedes the first audio byte on the wire.
+    expect(typeof ws.sent[0]).toBe('string')
+    expect(ws.sent[1]).toBeInstanceOf(ArrayBuffer)
+  })
+
+  describe('capture_started_at', () => {
+    it('estimates it as Date.now() minus the chunk duration when capturedAt is omitted', async () => {
+      vi.setSystemTime(Date.parse('2026-12-17T20:00:01.000Z'))
+      const h = makeClient()
+      await h.client.connect()
+      const ws = MockWs.last()
+      ws.open()
+      h.client.sendAudio(pcm(3200)) // 100 ms of 16 kHz PCM16
+      expect(h.client.getCaptureStartedAt()).toBe('2026-12-17T20:00:00.900Z')
+      expect(ws.jsonSent()).toContainEqual({
+        type: 'resume_from',
+        acked_offset_bytes: 0,
+        capture_started_at: '2026-12-17T20:00:00.900Z',
+      })
+    })
+
+    it('is taken from the byte-0 chunk only; later chunks never move it', async () => {
+      const h = makeClient()
+      await h.client.connect()
+      MockWs.last().open()
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:00:00.000Z') })
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:05:00.000Z') })
+      expect(h.client.getCaptureStartedAt()).toBe('2026-12-17T20:00:00.000Z')
+    })
+
+    it('buffers audio fed while connecting and sends the opening frame with it on open', async () => {
+      const h = makeClient()
+      await h.client.connect()
+      const ws = MockWs.last()
+      expect(h.client.getState()).toBe('connecting')
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:00:00.100Z') })
+      h.client.sendAudio(pcm(60))
+      expect(ws.sent).toHaveLength(0)
+      ws.open()
+      expect(ws.jsonSent()).toContainEqual({
+        type: 'resume_from',
+        acked_offset_bytes: 0,
+        capture_started_at: '2026-12-17T20:00:00.100Z',
+      })
+      expect(typeof ws.sent[0]).toBe('string')
+      expect(ws.binarySent().map(b => b.byteLength)).toEqual([100, 60])
+    })
+
+    it('is sent on a reconnect while acked_offset_bytes is still 0', async () => {
+      const h = makeClient()
+      await h.client.connect()
+      const ws1 = MockWs.last()
+      ws1.open()
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:00:00.000Z') })
+      ws1.serverClose(1012)
+      await vi.advanceTimersByTimeAsync(5)
+      const ws2 = MockWs.last()
+      ws2.open()
+      expect(ws2.jsonSent()).toContainEqual({
+        type: 'resume_from',
+        acked_offset_bytes: 0,
+        capture_started_at: '2026-12-17T20:00:00.000Z',
+      })
+      expect(ws2.binarySent().map(b => b.byteLength)).toEqual([100])
+    })
+
+    it('is omitted on a reconnect past byte 0', async () => {
+      const h = makeClient()
+      await h.client.connect()
+      const ws1 = MockWs.last()
+      ws1.open()
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:00:00.000Z') })
+      ws1.message({ type: 'ack', audio_offset_bytes: 100 })
+      ws1.serverClose(1012)
+      await vi.advanceTimersByTimeAsync(5)
+      const ws2 = MockWs.last()
+      ws2.open()
+      const opening = ws2.jsonSent().filter(f => f.type === 'resume_from')
+      expect(opening).toEqual([{ type: 'resume_from', acked_offset_bytes: 100 }])
+    })
+
+    it('resets on a fresh connect (new byte stream)', async () => {
+      const h = makeClient()
+      await h.client.connect()
+      MockWs.last().open()
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T20:00:00.000Z') })
+      h.client.destroy()
+      await h.client.connect()
+      expect(h.client.getCaptureStartedAt()).toBeNull()
+      const ws = MockWs.last()
+      ws.open()
+      h.client.sendAudio(pcm(100), { capturedAt: Date.parse('2026-12-17T21:00:00.000Z') })
+      expect(ws.jsonSent()).toContainEqual({
+        type: 'resume_from',
+        acked_offset_bytes: 0,
+        capture_started_at: '2026-12-17T21:00:00.000Z',
+      })
+    })
+  })
+
+  it('never drops unacked audio across repeated drops: every byte past the ack is replayed in order', async () => {
+    const h = makeClient()
+    await h.client.connect()
+    const ws1 = MockWs.last()
+    ws1.open()
+    h.client.sendAudio(pcm(10)) // [0,10)
+    h.client.sendAudio(pcm(20)) // [10,30)
+    ws1.message({ type: 'ack', audio_offset_bytes: 5 }) // partial ack keeps chunk 1
+    ws1.serverClose(1006)
+    // Audio captured while reconnecting is retained too.
+    h.client.sendAudio(pcm(30)) // [30,60)
+    await vi.advanceTimersByTimeAsync(5)
+    const ws2 = MockWs.last()
+    // Drop again before the second socket even opens.
+    ws2.serverClose(1006)
+    h.client.sendAudio(pcm(40)) // [60,100)
+    await vi.advanceTimersByTimeAsync(5)
+    const ws3 = MockWs.last()
+    ws3.open()
+    expect(ws3.jsonSent()).toContainEqual({ type: 'resume_from', acked_offset_bytes: 5 })
+    expect(ws3.binarySent().map(b => b.byteLength)).toEqual([10, 20, 30, 40])
   })
 
   it('sends binary audio and trims the ring buffer on ack', async () => {
@@ -141,11 +270,24 @@ describe('ScribeStreamClient', () => {
       speaker: 'Dr',
       text: 'hello',
       final: true,
-      timestamp: 5,
+      timestamp: '2026-12-17T20:00:05.900Z',
+      start_ms: 4200,
+      end_ms: 5100,
+      speech_started_at: '2026-12-17T20:00:04.200Z',
     })
+    const noTiming = { startMs: null, endMs: null, speechStartedAt: null }
     expect(h.turns).toEqual([
-      { ordinal: 3, speaker: 'Dr', text: 'hel', final: false, timestamp: null },
-      { ordinal: 3, speaker: 'Dr', text: 'hello', final: true, timestamp: 5 },
+      { ordinal: 3, speaker: 'Dr', text: 'hel', final: false, timestamp: null, ...noTiming },
+      {
+        ordinal: 3,
+        speaker: 'Dr',
+        text: 'hello',
+        final: true,
+        timestamp: '2026-12-17T20:00:05.900Z',
+        startMs: 4200,
+        endMs: 5100,
+        speechStartedAt: '2026-12-17T20:00:04.200Z',
+      },
     ])
   })
 

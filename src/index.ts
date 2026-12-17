@@ -40,6 +40,7 @@ export type {
   StreamAllocation,
   StreamConnectionInfo,
   WsLike,
+  SendAudioOptions,
 } from './stream-client'
 
 // --- Server-side client (confidential / backend half) ---
@@ -65,6 +66,7 @@ export {
   captureStreamsForMode,
   createPcmCapturePipeline,
   stopCapturedStreams,
+  estimateChunkCaptureTime,
   DEFAULT_AUDIO_BUFFER_SIZE,
   SYSTEM_AUDIO_CANCELLED,
   SYSTEM_AUDIO_MISSING,
@@ -73,6 +75,9 @@ export type {
   AudioCaptureMode,
   AudioCaptureOptions,
   AudioCaptureLike,
+  AudioChunkInfo,
+  AudioClockLike,
+  PerformanceLike,
   CapturedStreams,
   PcmCapturePipeline,
 } from './audio-capture'

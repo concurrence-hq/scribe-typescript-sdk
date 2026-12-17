@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { AudioCaptureLike, AudioCaptureOptions } from '../src/audio-capture'
+import type { AudioCaptureLike, AudioCaptureOptions, AudioChunkInfo } from '../src/audio-capture'
 import type { SttTranscriptSegment } from '../src/normalize'
 import { ScribeRecorder } from '../src/recorder'
 import type {
@@ -7,12 +7,18 @@ import type {
   ScribeRecorderStatus,
   ScribeStreamClientLike,
 } from '../src/recorder'
-import type { ScribeStreamClientOptions, ScribeStreamState } from '../src/stream-client'
+import type {
+  ScribeStreamClientOptions,
+  ScribeStreamState,
+  SendAudioOptions,
+} from '../src/stream-client'
 
 /** A fake phase-15 client capturing the wired callbacks + recording every call. */
 class FakeClient implements ScribeStreamClientLike {
   state: ScribeStreamState = 'idle'
   audio: Array<ArrayBuffer | Uint8Array> = []
+  audioOptions: Array<SendAudioOptions | undefined> = []
+  captureStartedAt: string | null = null
   calls: string[] = []
   connectImpl: (() => Promise<void>) | null = null
   private readonly opts: ScribeStreamClientOptions
@@ -29,8 +35,12 @@ class FakeClient implements ScribeStreamClientLike {
     }
     this.setState('streaming')
   }
-  sendAudio(pcm16: ArrayBuffer | Uint8Array): void {
+  sendAudio(pcm16: ArrayBuffer | Uint8Array, options?: SendAudioOptions): void {
     this.audio.push(pcm16)
+    this.audioOptions.push(options)
+  }
+  getCaptureStartedAt(): string | null {
+    return this.captureStartedAt
   }
   pause(): void {
     this.calls.push('pause')
@@ -77,7 +87,7 @@ class FakeMic implements AudioCaptureLike {
   startCount = 0
   stopCount = 0
   startImpl: (() => Promise<void>) | null = null
-  private readonly onChunk: (pcm16: ArrayBuffer) => void
+  private readonly onChunk: (pcm16: ArrayBuffer, info?: AudioChunkInfo) => void
 
   constructor(opts: AudioCaptureOptions) {
     this.onChunk = opts.onChunk
@@ -99,8 +109,8 @@ class FakeMic implements AudioCaptureLike {
   }
 
   /** Simulate a captured PCM16 chunk reaching the wired sink. */
-  emit(pcm16: ArrayBuffer): void {
-    this.onChunk(pcm16)
+  emit(pcm16: ArrayBuffer, info?: AudioChunkInfo): void {
+    this.onChunk(pcm16, info)
   }
 }
 
@@ -226,6 +236,20 @@ describe('ScribeRecorder', () => {
     expect(h.mic.isCapturing()).toBe(false)
   })
 
+  it('forwards each chunk capture time to sendAudio and exposes capture_started_at', async () => {
+    const h = makeRecorder()
+    await h.recorder.start()
+    expect(h.recorder.getCaptureStartedAt()).toBeNull()
+    h.mic.emit(pcm(10), { capturedAt: 1_700_000_000_123 })
+    h.mic.emit(pcm(10))
+    expect(h.client.audioOptions).toEqual([
+      { capturedAt: 1_700_000_000_123 },
+      { capturedAt: undefined },
+    ])
+    h.client.captureStartedAt = '2023-11-14T22:13:20.123Z'
+    expect(h.recorder.getCaptureStartedAt()).toBe('2023-11-14T22:13:20.123Z')
+  })
+
   it('forwards onTurn and onReconnect from the client; capture keeps running on reconnect', async () => {
     const h = makeRecorder()
     await h.recorder.start()
@@ -235,9 +259,13 @@ describe('ScribeRecorder', () => {
       speaker: 'Dr',
       text: 'hello',
       final: true,
-      timestamp: 2,
+      timestamp: '2026-12-17T20:00:02.400Z',
+      startMs: 1200,
+      endMs: 1900,
+      speechStartedAt: '2026-12-17T20:00:01.200Z',
     }
     h.client.emitTurn(seg)
+    // The timing fields reach the consumer untouched.
     expect(h.turns).toEqual([seg])
 
     // Transport blips through reconnecting → streaming; the recorder stays

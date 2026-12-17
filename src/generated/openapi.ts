@@ -1868,11 +1868,22 @@ export interface components {
         };
         /** TranscriptSegment */
         TranscriptSegment: {
-            /** End Ms */
+            /**
+             * End Ms
+             * @description Turn speech end in ms on the same timeline as `start_ms`.
+             */
             end_ms: number;
             /** Speaker */
             speaker?: string | null;
-            /** Start Ms */
+            /**
+             * Speech Started At
+             * @description Wall-clock time (ISO-8601, ms, UTC `Z`) the turn's speech started, or the time the turn was received when the speech engine reported no word timing. Null for transcripts recorded without per-turn timing.
+             */
+            speech_started_at?: string | null;
+            /**
+             * Start Ms
+             * @description Turn speech start in ms since the session's first audio frame, paused gaps included. 0 for transcripts recorded without per-turn timing.
+             */
             start_ms: number;
             /** Text */
             text: string;
