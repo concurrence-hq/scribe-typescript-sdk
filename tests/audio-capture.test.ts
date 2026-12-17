@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AudioCapture, captureStreamsForMode, captureSystemAudio } from '../src/audio-capture'
-import type { CapturedStreams, PcmCapturePipeline } from '../src/audio-capture'
+import {
+  AudioCapture,
+  captureStreamsForMode,
+  captureSystemAudio,
+  estimateChunkCaptureTime,
+} from '../src/audio-capture'
+import type { AudioChunkInfo, CapturedStreams, PcmCapturePipeline } from '../src/audio-capture'
 
 type ProcessCb =
-  ((event: { inputBuffer: { getChannelData: (c: number) => Float32Array } }) => void) | null
+  | ((event: {
+      inputBuffer: { getChannelData: (c: number) => Float32Array; sampleRate?: number }
+    }) => void)
+  | null
 
 /** A fake Web Audio graph whose `onaudioprocess` can be driven from a test. */
 function makeFakePipeline() {
@@ -18,6 +26,59 @@ function makeFakePipeline() {
   const pipeline = { audioContext, processor, streams } as unknown as PcmCapturePipeline
   return { pipeline, processor, disconnect, close, streams }
 }
+
+describe('estimateChunkCaptureTime', () => {
+  const perf = { timeOrigin: 1_800_000_000_000, now: () => 5_000 }
+
+  it('maps the first frame through the audio clock, less output latency', () => {
+    const clock = {
+      currentTime: 10,
+      outputLatency: 0.02,
+      // contextTime lags currentTime by the output latency; performanceTime is "now".
+      getOutputTimestamp: () => ({ contextTime: 9.98, performanceTime: 5_000 }),
+    }
+    // first frame = 10 - 4096/16000 s = 9.744 s context time
+    // = timeOrigin + 5000 + (9.744 - 9.98) * 1000 - 20
+    expect(estimateChunkCaptureTime(clock, 4096, 16000, perf)).toBeCloseTo(
+      1_800_000_000_000 + 5_000 - 236 - 20,
+      6
+    )
+  })
+
+  it('falls back to performance.timeOrigin + now() minus the chunk duration without an audio clock', () => {
+    expect(estimateChunkCaptureTime(undefined, 1600, 16000, perf)).toBe(
+      1_800_000_000_000 + 5_000 - 100
+    )
+    // getOutputTimestamp before output starts reports performanceTime 0.
+    const notStarted = {
+      currentTime: 0,
+      getOutputTimestamp: () => ({ contextTime: 0, performanceTime: 0 }),
+    }
+    expect(estimateChunkCaptureTime(notStarted, 1600, 16000, perf)).toBe(
+      1_800_000_000_000 + 5_000 - 100
+    )
+  })
+
+  it('distrusts an audio-clock estimate more than 1 s from the main-thread one', () => {
+    const skewed = {
+      currentTime: 100,
+      getOutputTimestamp: () => ({ contextTime: 10, performanceTime: 5_000 }),
+    }
+    expect(estimateChunkCaptureTime(skewed, 1600, 16000, perf)).toBe(
+      1_800_000_000_000 + 5_000 - 100
+    )
+  })
+
+  it('falls back to Date.now() minus the chunk duration without performance', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(2_000_000)
+    try {
+      expect(estimateChunkCaptureTime(undefined, 1600, 16000, null)).toBe(2_000_000 - 100)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('AudioCapture', () => {
   afterEach(() => {
@@ -47,6 +108,28 @@ describe('AudioCapture', () => {
     })
     expect(chunks).toHaveLength(1)
     expect(Array.from(new Int16Array(chunks[0]!))).toEqual([32767, -32768, 0])
+  })
+
+  it('passes each chunk an estimated first-sample capture time', async () => {
+    const infos: Array<AudioChunkInfo | undefined> = []
+    const fake = makeFakePipeline()
+    const capture = new AudioCapture({
+      onChunk: (_c, info) => infos.push(info),
+      captureStreams: async () => fake.streams,
+      createPipeline: () => fake.pipeline,
+      stopStreams: vi.fn(),
+    })
+    await capture.start()
+    const before = performance.timeOrigin + performance.now()
+    fake.processor.onaudioprocess!({
+      inputBuffer: { getChannelData: () => new Float32Array(1600), sampleRate: 16000 },
+    })
+    const after = performance.timeOrigin + performance.now()
+    expect(infos).toHaveLength(1)
+    const capturedAt = infos[0]!.capturedAt
+    // 1600 frames at 16 kHz = 100 ms before the callback.
+    expect(capturedAt).toBeGreaterThanOrEqual(before - 100 - 1)
+    expect(capturedAt).toBeLessThanOrEqual(after - 100 + 1)
   })
 
   it('is a no-op when start() is called while already capturing', async () => {

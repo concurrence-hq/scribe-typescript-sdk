@@ -196,8 +196,9 @@ const client = new ScribeStreamClient({
 })
 
 await client.connect() // resolves connection setup; observe onStateChange for streaming
-// Send only once onStateChange reports streaming (or use ScribeRecorder below).
-// client.sendAudio(pcm16) accepts ArrayBuffer | Uint8Array; you own capture.
+// Audio fed while connecting is buffered and sent on open (or use ScribeRecorder below).
+// client.sendAudio(pcm16, { capturedAt }) accepts ArrayBuffer | Uint8Array; you
+// own capture. capturedAt (optional) = epoch ms of the chunk's first sample.
 client.pause()
 client.resume()
 client.end() // finalize + clean close (1000)
@@ -212,6 +213,30 @@ the client re-resolves a fresh host + ticket, reconnects the same session, sends
 `resume_from{acked_offset_bytes}`, and resends only the unacked ring-buffer
 audio. Pair `normalizeTurn` + `transcriptReducer` (or your own store) to render
 by the server-owned ordinal.
+
+#### Turn timing
+
+Each `SttTranscriptSegment` from `onTurn` carries when the turn was spoken:
+
+| Field             | Type             | Meaning                                                                                                                       |
+| ----------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `startMs`         | `number \| null` | Speech start, ms since the session's first audio sample. Paused and reconnect gaps are included, so offsets track wall clock. |
+| `endMs`           | `number \| null` | Speech end on the same timeline (`>= startMs`).                                                                               |
+| `speechStartedAt` | `string \| null` | Wall-clock speech start, ISO-8601 ms UTC (`Z`). On a final it is at or before `timestamp`.                                    |
+| `timestamp`       | `string \| null` | When the server emitted the turn (ISO-8601). It lags the speech by the STT latency; prefer `speechStartedAt`.                 |
+
+The timing fields are `null` when the worker predates per-turn timing. Interims
+sent in the first seconds can carry a later `speechStartedAt` than their final,
+because the server's anchor only moves earlier while it settles.
+
+To anchor `speechStartedAt` precisely, the client sends `capture_started_at` on
+its opening `resume_from` frame whenever `acked_offset_bytes` is 0: the
+wall-clock time of the first captured sample of byte 0 of the byte stream. It is
+the `capturedAt` you pass with the first `sendAudio` chunk, or else `Date.now()`
+minus that chunk's duration. With no audio yet when the socket opens, the
+opening frame waits for the first chunk. `getCaptureStartedAt()` returns the
+value sent. Audio fed while `connecting` or `reconnecting` is kept in the ring
+buffer and sent once the socket opens; unacked audio is never evicted.
 
 ### Browser recording
 
@@ -244,7 +269,11 @@ recorder.end() // stop the mic + finalize + clean close
 ```
 
 On reconnect the mic keeps running — the client re-allocates, re-mints a ticket,
-and resends unacked audio while the recorder keeps feeding new chunks. The
+and resends unacked audio while the recorder keeps feeding new chunks. Each
+chunk's capture time comes from the `AudioContext` clock, mapped to wall clock
+through `getOutputTimestamp()` and `performance.timeOrigin`
+(`estimateChunkCaptureTime`), so the stream's `capture_started_at` is not skewed
+by main-thread delays. `recorder.getCaptureStartedAt()` exposes it. The
 recorder state matrix is `idle → recording ⇄ paused → ended` (plus `failed`,
 e.g. the mic-permission-denied path, which also surfaces via `onError`).
 Lower-level building blocks are exported too: `floatToPcm16`, `STT_SAMPLE_RATE`,

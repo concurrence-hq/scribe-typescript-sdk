@@ -353,8 +353,17 @@ client re-invokes the connection seam (fresh host + fresh ticket), re-attaches
 the same session, sends `resume_from{acked_offset_bytes}`, and resends only the
 unacked ring-buffer audio.
 
+Each segment carries its turn timing: `startMs` / `endMs` (ms since the
+session's first audio sample, pauses included) and `speechStartedAt` (ISO-8601
+wall-clock speech start). `timestamp` is the server emit time (ISO-8601) and
+lags the speech by the STT latency. While `acked_offset_bytes` is 0 the opening
+`resume_from` also carries `capture_started_at`, the wall-clock time of the first
+captured sample; pass `sendAudio(chunk, { capturedAt })` with your capture
+clock's time for the chunk's first sample to make it precise (otherwise the
+client uses `Date.now()` minus the chunk duration).
+
 > **Audio capture.** `ScribeStreamClient` has **no** mic code — you feed it PCM16
-> via `sendAudio(ArrayBuffer | Uint8Array)`. The exported `ScribeRecorder` owns
+> via `sendAudio(ArrayBuffer | Uint8Array, { capturedAt? })`. The exported `ScribeRecorder` owns
 > `getUserMedia` → PCM16 capture and drives the client; see §7. Use the lower-level
 > client when you supply your own 16 kHz mono, little-endian PCM16 stream.
 

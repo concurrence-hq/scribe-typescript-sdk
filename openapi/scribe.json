@@ -3142,7 +3142,8 @@
       "TranscriptSegment": {
         "properties": {
           "end_ms": {
-            "minimum": 0,
+            "description": "Turn speech end in ms on the same timeline as `start_ms`.",
+            "minimum": 0.0,
             "title": "End Ms",
             "type": "integer"
           },
@@ -3158,8 +3159,22 @@
             ],
             "title": "Speaker"
           },
+          "speech_started_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wall-clock time (ISO-8601, ms, UTC `Z`) the turn's speech started, or the time the turn was received when the speech engine reported no word timing. Null for transcripts recorded without per-turn timing.",
+            "title": "Speech Started At"
+          },
           "start_ms": {
-            "minimum": 0,
+            "description": "Turn speech start in ms since the session's first audio frame, paused gaps included. 0 for transcripts recorded without per-turn timing.",
+            "minimum": 0.0,
             "title": "Start Ms",
             "type": "integer"
           },

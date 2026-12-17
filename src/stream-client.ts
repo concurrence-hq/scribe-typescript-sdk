@@ -28,6 +28,7 @@
 // Ordinals are server-owned (decision 6.i): the client does no re-basing — it
 // forwards onTurn by ordinal; re-delivery overwrites downstream by ordinal.
 
+import { STT_SAMPLE_RATE } from './audio'
 import { RECONNECT, backoffDelayMs } from './backoff'
 import { normalizeTurn } from './normalize'
 import type { SttTranscriptSegment } from './normalize'
@@ -44,6 +45,22 @@ import { buildWsUrl } from './ws-url'
 
 /** `WebSocket.OPEN` — the readyState value for an open socket. */
 const WS_OPEN = 1
+
+/** PCM16 mono at {@link STT_SAMPLE_RATE}: bytes per millisecond of audio. */
+const PCM16_BYTES_PER_MS = (STT_SAMPLE_RATE * 2) / 1000
+
+/** Per-chunk metadata accepted by {@link ScribeStreamClient.sendAudio}. */
+export interface SendAudioOptions {
+  /**
+   * Wall-clock time (epoch ms, e.g. `performance.timeOrigin + <audio-clock
+   * time>`) of the chunk's FIRST sample. Only the chunk at byte 0 of the byte
+   * stream matters: it becomes the `capture_started_at` sent on the opening
+   * `resume_from` frame. When omitted, the client estimates it as
+   * `Date.now()` minus the chunk's duration (assuming the chunk was handed
+   * over as soon as it was captured).
+   */
+  capturedAt?: number
+}
 
 export type ScribeStreamState =
   'idle' | 'connecting' | 'streaming' | 'paused' | 'reconnecting' | 'ended' | 'failed'
@@ -159,6 +176,17 @@ function toArrayBuffer(data: ArrayBuffer | Uint8Array): ArrayBuffer {
   return data
 }
 
+/**
+ * Epoch ms of a chunk's first sample: the caller's `capturedAt` when it is a
+ * finite number, else `Date.now()` minus the chunk's duration.
+ */
+function resolveCaptureTime(byteLength: number, capturedAt: number | undefined): number {
+  if (typeof capturedAt === 'number' && Number.isFinite(capturedAt) && capturedAt > 0) {
+    return Math.round(capturedAt)
+  }
+  return Math.round(Date.now() - byteLength / PCM16_BYTES_PER_MS)
+}
+
 export class ScribeStreamClient {
   private readonly opts: ScribeStreamClientOptions
   private readonly factory: (url: string, protocols: string[]) => WsLike
@@ -174,6 +202,14 @@ export class ScribeStreamClient {
   /** Set when the caller ends/destroys, so the close handler never reconnects. */
   private intentionalClose = false
   private lastPongAt = 0
+  /** Epoch ms of the first captured sample of byte 0 of this byte stream, or null before any audio. */
+  private captureStartedAtMs: number | null = null
+  /**
+   * True while an open socket at offset 0 is waiting for the first audio chunk
+   * before sending its opening `resume_from` (so the frame can carry
+   * `capture_started_at`, which is only known once audio exists).
+   */
+  private openingFramePending = false
 
   constructor(opts: ScribeStreamClientOptions) {
     if (!opts?.sessionId) {
@@ -218,6 +254,15 @@ export class ScribeStreamClient {
     return this.lastPongAt
   }
 
+  /**
+   * The `capture_started_at` this client sends on an offset-0 opening frame:
+   * the ISO-8601 (ms, `Z`) wall-clock time of the first captured sample of byte
+   * 0 of the current byte stream, or `null` before any audio was sent.
+   */
+  getCaptureStartedAt(): string | null {
+    return this.captureStartedAtMs === null ? null : new Date(this.captureStartedAtMs).toISOString()
+  }
+
   private setState(next: ScribeStreamState): void {
     if (this.state === next) {
       return
@@ -230,6 +275,8 @@ export class ScribeStreamClient {
   async connect(): Promise<void> {
     this.intentionalClose = false
     this.ring.reset()
+    this.captureStartedAtMs = null
+    this.openingFramePending = false
     this.attempt = 0
     this.setState('connecting')
     try {
@@ -240,17 +287,34 @@ export class ScribeStreamClient {
     }
   }
 
-  /** Feed one caller-supplied PCM16 chunk: retain it and send now if open. */
-  sendAudio(pcm16: ArrayBuffer | Uint8Array): void {
-    if (this.state !== 'streaming' && this.state !== 'reconnecting') {
+  /**
+   * Feed one caller-supplied PCM16 chunk: retain it in the ring buffer and send
+   * it now if the socket is open. Audio fed while `connecting` or
+   * `reconnecting` is retained and sent once the socket opens, so no captured
+   * audio is dropped. Pass `options.capturedAt` (the chunk's first-sample
+   * wall-clock time) for a precise `capture_started_at`.
+   */
+  sendAudio(pcm16: ArrayBuffer | Uint8Array, options?: SendAudioOptions): void {
+    if (
+      this.state !== 'streaming' &&
+      this.state !== 'reconnecting' &&
+      this.state !== 'connecting'
+    ) {
       return
     }
     const bytes = toArrayBuffer(pcm16)
     if (bytes.byteLength === 0) {
       return
     }
+    if (this.ring.sentBytes === 0) {
+      this.captureStartedAtMs = resolveCaptureTime(bytes.byteLength, options?.capturedAt)
+    }
     this.ring.append(bytes)
     if (this.socket && this.socket.readyState === WS_OPEN) {
+      if (this.openingFramePending) {
+        this.openingFramePending = false
+        this.sendOpeningFrame(0)
+      }
       try {
         this.socket.send(bytes)
       } catch {
@@ -347,15 +411,22 @@ export class ScribeStreamClient {
       }
       // Opening frame: declare where we are so the worker re-seeds ordinals past
       // existing finals and acks from the right offset (0 on a fresh connect).
-      this.sendControl(CLIENT_FRAME.resumeFrom, { acked_offset_bytes: resumeFromOffset })
-      // Resend only unacked audio (empty on a fresh connect).
-      if (isReconnect) {
-        for (const chunk of this.ring.unacked()) {
-          try {
-            socket.send(chunk)
-          } catch {
-            break
-          }
+      // At offset 0 it also carries capture_started_at, which needs audio: with
+      // none captured yet, defer the frame to the first sendAudio (the worker
+      // binds its clock at the first audio chunk, so it still precedes it).
+      if (resumeFromOffset === 0 && this.captureStartedAtMs === null) {
+        this.openingFramePending = true
+      } else {
+        this.openingFramePending = false
+        this.sendOpeningFrame(resumeFromOffset)
+      }
+      // Send the retained unacked audio: the replay on a reconnect, or audio
+      // fed while the first connect was still opening.
+      for (const chunk of this.ring.unacked()) {
+        try {
+          socket.send(chunk)
+        } catch {
+          break
         }
       }
       this.attempt = 0
@@ -422,6 +493,7 @@ export class ScribeStreamClient {
   private handleClose(event: { code?: number }): void {
     this.stopKeepalive()
     this.detachSocket()
+    this.openingFramePending = false
     if (this.intentionalClose) {
       return
     }
@@ -462,6 +534,19 @@ export class ScribeStreamClient {
         }
       })
     }, delay)
+  }
+
+  /**
+   * Send the opening `resume_from`. `capture_started_at` is included only at
+   * offset 0: past byte 0 the worker keeps its persisted anchor and ignores it.
+   */
+  private sendOpeningFrame(resumeFromOffset: number): void {
+    const extra: Record<string, unknown> = { acked_offset_bytes: resumeFromOffset }
+    const captureStartedAt = this.getCaptureStartedAt()
+    if (resumeFromOffset === 0 && captureStartedAt !== null) {
+      extra.capture_started_at = captureStartedAt
+    }
+    this.sendControl(CLIENT_FRAME.resumeFrom, extra)
   }
 
   private sendControl(type: string, extra?: Record<string, unknown>): void {

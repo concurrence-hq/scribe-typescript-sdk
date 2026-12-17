@@ -73,6 +73,22 @@ describe('AudioRingBuffer', () => {
     expect(ring.unacked()).toEqual([b, c])
   })
 
+  it('never evicts unacked audio, however much accumulates without an ack', () => {
+    // Placing turns after a reconnect relies on every unacked byte being
+    // replayed: there is no capacity-based eviction.
+    const rb = new AudioRingBuffer()
+    const chunk = 3200 // 100 ms of 16 kHz PCM16
+    const count = 6000 // 10 minutes without a single ack
+    for (let i = 0; i < count; i++) {
+      rb.append(new ArrayBuffer(chunk))
+    }
+    expect(rb.pendingBytes).toBe(chunk * count)
+    expect(rb.unacked()).toHaveLength(count)
+    rb.ack(chunk * 10 + 1) // partially covers chunk 10
+    expect(rb.unacked()).toHaveLength(count - 10)
+    expect(rb.pendingBytes).toBe(chunk * (count - 10))
+  })
+
   it('reset clears all state', () => {
     const ring = new AudioRingBuffer()
     ring.append(chunk(10))

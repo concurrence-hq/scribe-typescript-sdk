@@ -7,10 +7,44 @@ import {
 } from '../src/transcript-reducer'
 
 function seg(ordinal: number, text: string, final: boolean): SttTranscriptSegment {
-  return { ordinal, speaker: 'Speaker', text, final, timestamp: null }
+  return {
+    ordinal,
+    speaker: 'Speaker',
+    text,
+    final,
+    timestamp: null,
+    startMs: null,
+    endMs: null,
+    speechStartedAt: null,
+  }
 }
 
 describe('transcriptReducer', () => {
+  it('carries turn timing and takes the final timing over the interim one', () => {
+    const interim: SttTranscriptSegment = {
+      ...seg(0, 'hel', false),
+      startMs: 1500,
+      endMs: 1700,
+      speechStartedAt: '2026-12-17T20:00:01.500Z',
+    }
+    // The server anchor only moves earlier while settling, so a final can carry
+    // an earlier speech_started_at than its interim.
+    const final: SttTranscriptSegment = {
+      ...seg(0, 'hello', true),
+      timestamp: '2026-12-17T20:00:02.300Z',
+      startMs: 1200,
+      endMs: 1900,
+      speechStartedAt: '2026-12-17T20:00:01.200Z',
+    }
+    let state = transcriptReducer(initialTranscriptState, interim)
+    expect(state.segments[0]).toMatchObject({
+      startMs: 1500,
+      speechStartedAt: '2026-12-17T20:00:01.500Z',
+    })
+    state = transcriptReducer(state, final)
+    expect(state.segments).toEqual([final])
+  })
+
   it('appends new ordinals', () => {
     let state = initialTranscriptState
     state = transcriptReducer(state, seg(0, 'a', false))

@@ -128,6 +128,77 @@ export function createPcmCapturePipeline(
   return { audioContext, processor, streams }
 }
 
+/** The audio-clock surface of an `AudioContext` used to time a captured chunk. */
+export interface AudioClockLike {
+  readonly currentTime?: number
+  readonly outputLatency?: number
+  getOutputTimestamp?: () => { contextTime?: number; performanceTime?: number }
+}
+
+/** The `performance` surface used to anchor audio-clock times to wall clock. */
+export interface PerformanceLike {
+  readonly timeOrigin?: number
+  now(): number
+}
+
+/** Past this disagreement (ms) with the main-thread estimate, the audio-clock estimate is distrusted. */
+const AUDIO_CLOCK_SANITY_MS = 1000
+
+/**
+ * Estimate the wall-clock time (epoch ms) of the FIRST sample of a chunk of
+ * `frames` frames that the capture tap has just delivered.
+ *
+ * Preferred: the audio clock. `getOutputTimestamp()` correlates the
+ * `AudioContext` timeline with the `performance` timeline, so the chunk's first
+ * frame (`currentTime - frames / sampleRate` in context time) maps to
+ * `performance.timeOrigin + performanceTime + (firstFrame - contextTime)`, less
+ * `outputLatency` (the correlation is to play-out, the capture tap renders
+ * ahead of it). Fallback (no audio clock, or it disagrees by more than 1 s):
+ * `performance.timeOrigin + performance.now()` minus the chunk duration, and
+ * `Date.now()` minus the duration without `performance`.
+ */
+export function estimateChunkCaptureTime(
+  audioClock: AudioClockLike | null | undefined,
+  frames: number,
+  sampleRate: number,
+  perf: PerformanceLike | null = globalThis.performance ?? null
+): number {
+  const durationS = sampleRate > 0 ? frames / sampleRate : 0
+  const timeOrigin = perf?.timeOrigin
+  if (!perf || typeof timeOrigin !== 'number' || !(timeOrigin > 0)) {
+    return Date.now() - durationS * 1000
+  }
+  const mainThread = timeOrigin + perf.now() - durationS * 1000
+  if (
+    typeof audioClock?.getOutputTimestamp !== 'function' ||
+    typeof audioClock.currentTime !== 'number'
+  ) {
+    return mainThread
+  }
+  try {
+    const { contextTime, performanceTime } = audioClock.getOutputTimestamp()
+    if (
+      typeof contextTime !== 'number' ||
+      typeof performanceTime !== 'number' ||
+      !(performanceTime > 0)
+    ) {
+      return mainThread
+    }
+    const latency = audioClock.outputLatency
+    const outputLatencyMs =
+      typeof latency === 'number' && latency > 0 && Number.isFinite(latency) ? latency * 1000 : 0
+    const firstFrameContextTime = audioClock.currentTime - durationS
+    const fromAudioClock =
+      timeOrigin + performanceTime + (firstFrameContextTime - contextTime) * 1000 - outputLatencyMs
+    return Number.isFinite(fromAudioClock) &&
+      Math.abs(fromAudioClock - mainThread) <= AUDIO_CLOCK_SANITY_MS
+      ? fromAudioClock
+      : mainThread
+  } catch {
+    return mainThread
+  }
+}
+
 /** Stop every track on the captured streams. */
 export function stopCapturedStreams(streams: CapturedStreams | null): void {
   if (!streams) {
@@ -144,9 +215,15 @@ export interface AudioCaptureLike {
   isCapturing(): boolean
 }
 
+/** Per-chunk metadata passed to {@link AudioCaptureOptions.onChunk}. */
+export interface AudioChunkInfo {
+  /** Estimated wall-clock time (epoch ms) of the chunk's first sample ({@link estimateChunkCaptureTime}). */
+  capturedAt: number
+}
+
 export interface AudioCaptureOptions {
-  /** Invoked with each PCM16 chunk (`ArrayBuffer`) produced by the mic tap. */
-  onChunk: (pcm16: ArrayBuffer) => void
+  /** Invoked with each PCM16 chunk (`ArrayBuffer`) produced by the mic tap, plus its capture time. */
+  onChunk: (pcm16: ArrayBuffer, info?: AudioChunkInfo) => void
   /** Capture mode. Defaults to `'mic'`. */
   mode?: AudioCaptureMode
   /** ScriptProcessor buffer size (frames). Defaults to {@link DEFAULT_AUDIO_BUFFER_SIZE}. */
@@ -168,7 +245,7 @@ export interface AudioCaptureOptions {
  * mic. Re-`start()`-able (used to resume after a pause).
  */
 export class AudioCapture implements AudioCaptureLike {
-  private readonly onChunk: (pcm16: ArrayBuffer) => void
+  private readonly onChunk: (pcm16: ArrayBuffer, info?: AudioChunkInfo) => void
   private readonly mode: AudioCaptureMode
   private readonly bufferSize: number
   private readonly captureStreams: (mode: AudioCaptureMode) => Promise<CapturedStreams>
@@ -217,7 +294,10 @@ export class AudioCapture implements AudioCaptureLike {
     this.pipeline = pipeline
     pipeline.processor.onaudioprocess = event => {
       const channel = event.inputBuffer.getChannelData(0)
-      this.onChunk(floatToPcm16(channel))
+      const sampleRate =
+        event.inputBuffer.sampleRate || pipeline.audioContext.sampleRate || STT_SAMPLE_RATE
+      const capturedAt = estimateChunkCaptureTime(pipeline.audioContext, channel.length, sampleRate)
+      this.onChunk(floatToPcm16(channel), { capturedAt })
     }
     this.capturing = true
   }

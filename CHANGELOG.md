@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Transcript turn timing (Scribe streaming phase 192/193)
+
+#### Added
+
+- `SttTranscriptSegment` (from `normalizeTurn` / `onTurn`, kept by
+  `transcriptReducer`) gains `startMs`, `endMs` and `speechStartedAt`: when the
+  turn was spoken, on the session audio timeline (ms since the first audio
+  sample, pauses included) and as an ISO-8601 wall-clock time. They are `null`
+  when the worker predates per-turn timing. Code that builds
+  `SttTranscriptSegment` literals (fixtures, mocks) must add the three fields.
+- `TranscriptSegmentFrame` / `InterimTranscriptFrame` gain optional `start_ms`,
+  `end_ms` and `speech_started_at`; `ResumeFromFrame` gains optional
+  `capture_started_at`.
+- The client sends `capture_started_at` (ISO-8601 ms `Z`, the wall-clock time of
+  the first captured sample of byte 0) on the opening `resume_from` frame
+  whenever `acked_offset_bytes` is 0, so the server anchors `speech_started_at`
+  precisely instead of on audio arrival. With no audio captured yet when the
+  socket opens, the opening frame waits for the first chunk.
+- `ScribeStreamClient.sendAudio(pcm16, { capturedAt })` accepts the chunk's
+  first-sample time (epoch ms); without it the client uses `Date.now()` minus the
+  chunk duration. New `SendAudioOptions` type and `getCaptureStartedAt()` on the
+  client and `ScribeRecorder`.
+- `AudioCapture` passes each chunk an `AudioChunkInfo { capturedAt }` taken from
+  the `AudioContext` clock (`getOutputTimestamp()` anchored to
+  `performance.timeOrigin`), and `ScribeRecorder` forwards it. The estimator is
+  exported as `estimateChunkCaptureTime`.
+- REST: `TranscriptSegment.speech_started_at` (optional, nullable) from the
+  Scribe API schema; `start_ms` / `end_ms` gain descriptions.
+
+#### Changed
+
+- `ScribeStreamClient` now keeps audio fed while `connecting` in its ring buffer
+  and sends it once the socket opens (it was silently dropped). Unacked audio is
+  never evicted from the ring buffer.
+
+#### Fixed
+
+- Type fix: the transcript `timestamp` is an ISO-8601 string, not a number.
+  `SttTranscriptSegment.timestamp` and the frame types' `timestamp` are now
+  `string | null`. Previously `normalizeTurn` discarded the server's string
+  value and always returned `null`.
+
 ### Changed
 
 - **Breaking:** `createSession` (and `ServerScribeClient.createSession`) now

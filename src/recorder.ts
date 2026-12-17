@@ -19,12 +19,17 @@ import type { AudioCaptureLike, AudioCaptureMode, AudioCaptureOptions } from './
 import { AudioCapture } from './audio-capture'
 import type { SttTranscriptSegment } from './normalize'
 import { ScribeStreamClient } from './stream-client'
-import type { ScribeStreamClientOptions, ScribeStreamState } from './stream-client'
+import type {
+  ScribeStreamClientOptions,
+  ScribeStreamState,
+  SendAudioOptions,
+} from './stream-client'
 
 /** The subset of {@link ScribeStreamClient} the recorder depends on (a test seam). */
 export interface ScribeStreamClientLike {
   connect(): Promise<void>
-  sendAudio(pcm16: ArrayBuffer | Uint8Array): void
+  sendAudio(pcm16: ArrayBuffer | Uint8Array, options?: SendAudioOptions): void
+  getCaptureStartedAt?(): string | null
   pause(): void
   resume(): void
   end(): void
@@ -121,7 +126,9 @@ export class ScribeRecorder {
     this.client = clientFactory(clientOptions)
 
     const captureOptions: AudioCaptureOptions = {
-      onChunk: pcm16 => this.client.sendAudio(pcm16),
+      // Forward each chunk's audio-clock capture time so the opening resume_from
+      // carries a precise capture_started_at.
+      onChunk: (pcm16, info) => this.client.sendAudio(pcm16, { capturedAt: info?.capturedAt }),
       mode: opts.audioCaptureMode,
       bufferSize: opts.audioBufferSize,
     }
@@ -132,6 +139,15 @@ export class ScribeRecorder {
   /** Current recorder lifecycle state. */
   getState(): ScribeRecorderState {
     return this.state
+  }
+
+  /**
+   * The `capture_started_at` sent on the stream's opening frame (ISO-8601, ms,
+   * `Z`): the wall-clock time of the first captured sample, or `null` before
+   * any audio was captured.
+   */
+  getCaptureStartedAt(): string | null {
+    return this.client.getCaptureStartedAt?.() ?? null
   }
 
   /** Current aggregated recorder status. */
