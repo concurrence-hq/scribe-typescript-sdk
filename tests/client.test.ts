@@ -15,6 +15,7 @@ import type {
   CreateSessionRequest,
   NoteTemplate,
   UpdateSessionRequest,
+  VisitType,
 } from '../src/types'
 import { mockFetch, rejectingFetch } from './test-helpers'
 
@@ -113,6 +114,10 @@ describe('createSession', () => {
       'amd-therapy-intake-ip',
       'amd-therapy-progress',
       'amd-therapy-progress-ip',
+      'amd-couples-intake',
+      'amd-couples-intake-ip',
+      'amd-couples-progress',
+      'amd-couples-progress-ip',
     ]
     for (const note_template of templates) {
       const { fetch, calls } = mockFetch([{ status: 201, body: { id: 'sess-1' } }])
@@ -120,6 +125,18 @@ describe('createSession', () => {
       expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
         timezone: 'America/New_York',
         note_template,
+      })
+    }
+  })
+
+  it('accepts the couples VisitType values on create', async () => {
+    const visitTypes: VisitType[] = ['couples-intake', 'couples-follow-up']
+    for (const visit_type of visitTypes) {
+      const { fetch, calls } = mockFetch([{ status: 201, body: { id: 'sess-1' } }])
+      await client(fetch).createSession({ timezone: 'America/New_York', visit_type })
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+        timezone: 'America/New_York',
+        visit_type,
       })
     }
   })
@@ -299,6 +316,25 @@ describe('listSessions', () => {
     const { fetch, calls } = mockFetch([{ status: 200, body: { items: [], has_more: false } }])
     await client(fetch).listSessions({ limit: 2, created_after: null, created_before: null })
     expect(calls[0]!.url).toBe(`${BASE}/v1/${WS}/sessions?limit=2`)
+  })
+
+  it('sends the status filter as a repeated query parameter', async () => {
+    const { fetch, calls } = mockFetch([{ status: 200, body: { items: [], has_more: false } }])
+    await client(fetch).listSessions({ limit: 2, status: ['in-review', 'completed'] })
+    expect(calls[0]!.url).toBe(
+      `${BASE}/v1/${WS}/sessions?status=in-review&status=completed&limit=2`
+    )
+  })
+
+  it('omits a null or empty status filter', async () => {
+    const { fetch, calls } = mockFetch([
+      { status: 200, body: { items: [], has_more: false } },
+      { status: 200, body: { items: [], has_more: false } },
+    ])
+    await client(fetch).listSessions({ status: null })
+    await client(fetch).listSessions({ status: [] })
+    expect(calls[0]!.url).toBe(`${BASE}/v1/${WS}/sessions`)
+    expect(calls[1]!.url).toBe(`${BASE}/v1/${WS}/sessions`)
   })
 
   it('maps 403 to PermissionError', async () => {
@@ -619,6 +655,18 @@ describe('updateSession', () => {
     const { fetch, calls } = mockFetch([{ status: 200, body: { id: 'sess-1' } }])
     await client(fetch).updateSession('sess-1', { external_appointment_id: null })
     expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ external_appointment_id: null })
+  })
+
+  it('patches a couples visit type and note template', async () => {
+    const { fetch, calls } = mockFetch([{ status: 200, body: { id: 'sess-1' } }])
+    await client(fetch).updateSession('sess-1', {
+      visit_type: 'couples-follow-up',
+      note_template: 'amd-couples-progress-ip',
+    })
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+      visit_type: 'couples-follow-up',
+      note_template: 'amd-couples-progress-ip',
+    })
   })
 
   it('patches the session note-gen fields (first/last name, visit type, note template)', async () => {

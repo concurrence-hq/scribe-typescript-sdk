@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Transcript turn timing (Scribe streaming phase 192/193)
+## [1.9.0]
 
-#### Added
+Transcript turn timing (Scribe streaming phase 192/193).
+
+### Added
 
 - `SttTranscriptSegment` (from `normalizeTurn` / `onTurn`, kept by
   `transcriptReducer`) gains `startMs`, `endMs` and `speechStartedAt`: when the
@@ -36,18 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - REST: `TranscriptSegment.speech_started_at` (optional, nullable) from the
   Scribe API schema; `start_ms` / `end_ms` gain descriptions.
 
-#### Changed
+### Changed
 
 - `ScribeStreamClient` now keeps audio fed while `connecting` in its ring buffer
   and sends it once the socket opens (it was silently dropped). Unacked audio is
   never evicted from the ring buffer.
 
-#### Fixed
+### Fixed
 
 - Type fix: the transcript `timestamp` is an ISO-8601 string, not a number.
   `SttTranscriptSegment.timestamp` and the frame types' `timestamp` are now
   `string | null`. Previously `normalizeTurn` discarded the server's string
   value and always returned `null`.
+
+## [1.8.0]
 
 ### Changed
 
@@ -61,6 +65,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Couples note templates (Scribe API phase 186): `NoteTemplate` gains
+  `amd-couples-intake`, `amd-couples-intake-ip`, `amd-couples-progress` and
+  `amd-couples-progress-ip`; `VisitType` gains `couples-intake` and
+  `couples-follow-up`.
+- `listSessions` forwards the new `status` filter (`ListSessionsParams.status`,
+  one or more of `in-progress` | `in-review` | `completed` | `failed`) as a
+  repeated query parameter.
+- The vendored spec also picks up the other schema changes already merged in
+  the Scribe API since the last sync: the Vonage session and archive-event
+  schemas/paths and the `ExternalNoteTemplateId` / `ExternalVisitTypeId` enums.
+  These are spec/generated types only: there is no Vonage client method or
+  named type export yet.
+
+### Changed
+
+- **Potentially breaking for exhaustive switches:** `SessionMode` (and so
+  `SessionResponse.mode`) gains `vonage`. A consumer with an exhaustive
+  `switch (session.mode)` needs a `vonage` branch.
 - Clinician-editable session times (Scribe API phase 114): `SessionResponse`
   and `AppointmentSession` gain `effective_started_at`,
   `effective_started_at_edited`, `effective_ended_at` and
