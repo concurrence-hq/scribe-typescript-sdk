@@ -259,8 +259,11 @@ jobs:
           echo "npm ${NPM_VERSION} supports trusted publishing."
 
       - name: Install dependencies
-        # --ignore-scripts: never run dependency lifecycle scripts while OIDC
-        # publish credentials are available. The build runs explicitly below.
+        # --ignore-scripts: dependency install-time lifecycle scripts never run in
+        # this OIDC-credentialed job. This does NOT isolate dependency code fully:
+        # build/test tooling (tsc, esbuild, vitest, publint, attw) still executes
+        # in `prepublishOnly` below. Splitting build and publish into separate jobs
+        # is the follow-up that closes that gap.
         run: npm ci --ignore-scripts
 
       - name: Verify OIDC is available
