@@ -383,6 +383,10 @@ jobs:
           path: package
 
       - name: Verify tarball sha256
+        # Transfer integrity only: proves the artifact is the exact tarball the build
+        # job packed. It cannot detect a build poisoned by a malicious dependency (the
+        # split's guarantee is that such code can't mint the OIDC token, not that the
+        # build output is trustworthy).
         env:
           TARBALL: ${{ needs.build.outputs.tarball }}
           SHA256: ${{ needs.build.outputs.sha256 }}
