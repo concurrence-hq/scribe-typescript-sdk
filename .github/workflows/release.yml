@@ -14,10 +14,10 @@ name: Release
 # **trusted publisher** for `@concurrence-hq/scribe-typescript-sdk` at
 # https://www.npmjs.com/package/@concurrence-hq/scribe-typescript-sdk/access pointing at this repo
 # (concurrence-hq/scribe-typescript-sdk) and workflow filename `release.yml`, with the
-# environment left empty or set to `npm-publish`, and tick `npm publish` under Allowed
-# actions (entries created after 2026-09-03 default to stage-only, which fails with
-# E403). The publish job runs in the `npm-publish` GitHub environment; configure
-# required reviewers on it so every publish needs a human approval. The repository must be
+# environment set to `npm-publish`, and tick `npm publish` under Allowed actions
+# (entries created after 2026-09-03 default to stage-only, which fails with E403).
+# The publish job runs in the `npm-publish` GitHub environment, whose required
+# reviewers approve every publish. The repository must be
 # PUBLIC for OIDC provenance + trusted publishing. `repository.url` in package.json
 # must name the same GitHub repo; npm rejects the provenance otherwise.
 #
@@ -32,6 +32,14 @@ name: Release
 #
 # Manual publishing from a v* tag and externally-created GitHub Releases remain
 # available as recovery paths. The version in package.json must equal the tag.
+#
+# Dry run: dispatch from an existing v* tag with `dry_run: true`. Everything runs,
+# including the `npm-publish` approval gate, but the last step is
+# `npm publish --dry-run`, so nothing is uploaded. In dry-run mode an
+# already-published version is a warning, not an error: the build job reports
+# `already_published=true` and the publish job skips the `npm publish --dry-run`
+# step (newer npm can reject dry runs over an existing version) while still
+# exercising the approval gate, artifact download and sha256 check.
 
 on:
   push:
@@ -44,6 +52,11 @@ on:
         description: 'Expected package version without the leading v'
         required: false
         type: string
+      dry_run:
+        description: 'Run everything (incl. the approval gate) but finish with npm publish --dry-run'
+        required: false
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -176,8 +189,14 @@ jobs:
           fi
           gh "${RELEASE_ARGS[@]}"
 
-  publish:
-    name: Publish package to npm
+  # Build and publish are split so dependency code never runs next to the publish
+  # credential. `build` has NO id-token: it installs (--ignore-scripts), builds,
+  # tests, validates and packs the tarball, then hands it off as an artifact with
+  # its sha256. `publish` holds id-token: write (npm trusted publishing / OIDC) in
+  # the approval-gated `npm-publish` environment and runs no dependency code: it
+  # only verifies the tarball's sha256 and runs `npm publish <tarball>`.
+  build:
+    name: Build and verify package
     needs: create-release
     if: >-
       always() &&
@@ -188,12 +207,14 @@ jobs:
       needs.create-release.outputs.tag_name != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Approval gate: publishes wait for a required reviewer on this environment.
-    environment: npm-publish
     permissions:
       contents: read
-      id-token: write # required for npm trusted publishing (OIDC) + provenance
-
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      already_published: ${{ steps.validate.outputs.already_published }}
     steps:
       - name: Resolve release tag
         id: release
@@ -235,6 +256,7 @@ jobs:
         with:
           ref: ${{ steps.release.outputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
@@ -243,40 +265,15 @@ jobs:
           cache: 'npm'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Require npm >= 11.5.1
-        # Trusted publishing (OIDC) requires npm >= 11.5.1. Node 24.5+ bundles it,
-        # so use the npm shipped with setup-node instead of fetching one from the
-        # registry inside a job that holds id-token: write.
-        run: |
-          NPM_VERSION=$(npm --version)
-          IFS=. read -r NPM_MAJOR NPM_MINOR NPM_PATCH <<EOF
-          $NPM_VERSION
-          EOF
-          if [ "$NPM_MAJOR" -lt 11 ] || { [ "$NPM_MAJOR" -eq 11 ] && { [ "$NPM_MINOR" -lt 5 ] || { [ "$NPM_MINOR" -eq 5 ] && [ "${NPM_PATCH%%-*}" -lt 1 ]; }; }; }; then
-            echo "::error::npm ${NPM_VERSION} is older than 11.5.1 (required for trusted publishing)."
-            exit 1
-          fi
-          echo "npm ${NPM_VERSION} supports trusted publishing."
-
       - name: Install dependencies
-        # --ignore-scripts: dependency install-time lifecycle scripts never run in
-        # this OIDC-credentialed job. This does NOT isolate dependency code fully:
-        # build/test tooling (tsc, esbuild, vitest, publint, attw) still executes
-        # in `prepublishOnly` below. Splitting build and publish into separate jobs
-        # is the follow-up that closes that gap.
+        # Defense in depth: no dependency install scripts, even without credentials.
         run: npm ci --ignore-scripts
 
-      - name: Verify OIDC is available
-        run: |
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::error::GitHub OIDC token request variables are unavailable. This workflow publishes via npm trusted publishing only — ensure 'permissions: id-token: write' is set and a trusted publisher is configured for @concurrence-hq/scribe-typescript-sdk on npmjs.com."
-            exit 1
-          fi
-          echo "OIDC available; publishing via npm trusted publishing."
-
       - name: Validate release package
+        id: validate
         env:
           VERSION: ${{ steps.release.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
           if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
@@ -301,6 +298,11 @@ jobs:
           done
 
           if [ "$VIEW_FOUND" = "true" ]; then
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::@concurrence-hq/scribe-typescript-sdk@${VERSION} is already published; continuing because this is a dry run (the npm publish --dry-run step will be skipped)."
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "::error::@concurrence-hq/scribe-typescript-sdk@${VERSION} is already published on npm."
             exit 1
           fi
@@ -316,16 +318,118 @@ jobs:
       - name: Verify package (build + typecheck + test + publint/attw/pack)
         run: npm run prepublishOnly
 
+      - name: Pack tarball
+        id: pack
+        run: |
+          PACK_DIR="$RUNNER_TEMP/package"
+          mkdir -p "$PACK_DIR"
+          TARBALL=$(npm pack --ignore-scripts --pack-destination "$PACK_DIR" | tail -n 1)
+          SHA256=$(cd "$PACK_DIR" && sha256sum "$TARBALL" | cut -d' ' -f1)
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Packed ${TARBALL} (sha256 ${SHA256})"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish package to npm
+    needs: build
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Approval gate: publishes (and dry runs) wait for a required reviewer on this
+    # environment. The npm trusted publisher is restricted to this environment.
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance; the only publish credential
+
+    # No checkout, no install, no build: this job runs no dependency code.
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Require npm >= 11.5.1
+        # Trusted publishing (OIDC) requires npm >= 11.5.1. Node 24.5+ bundles it,
+        # so use the npm shipped with setup-node instead of fetching one from the
+        # registry inside a job that holds id-token: write.
+        run: |
+          NPM_VERSION=$(npm --version)
+          IFS=. read -r NPM_MAJOR NPM_MINOR NPM_PATCH <<EOF
+          $NPM_VERSION
+          EOF
+          if [ "$NPM_MAJOR" -lt 11 ] || { [ "$NPM_MAJOR" -eq 11 ] && { [ "$NPM_MINOR" -lt 5 ] || { [ "$NPM_MINOR" -eq 5 ] && [ "${NPM_PATCH%%-*}" -lt 1 ]; }; }; }; then
+            echo "::error::npm ${NPM_VERSION} is older than 11.5.1 (required for trusted publishing)."
+            exit 1
+          fi
+          echo "npm ${NPM_VERSION} supports trusted publishing."
+
+      - name: Verify OIDC is available
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::GitHub OIDC token request variables are unavailable. This workflow publishes via npm trusted publishing only — ensure 'permissions: id-token: write' is set and a trusted publisher is configured for @concurrence-hq/scribe-typescript-sdk on npmjs.com."
+            exit 1
+          fi
+          echo "OIDC available; publishing via npm trusted publishing."
+
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package
+
+      - name: Verify tarball sha256
+        # Transfer integrity only: proves the artifact is the exact tarball the build
+        # job packed. It cannot detect a build poisoned by a malicious dependency (the
+        # split's guarantee is that such code can't mint the OIDC token, not that the
+        # build output is trustworthy).
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: echo "${SHA256}  package/${TARBALL}" | sha256sum -c -
+
       - name: Publish to npm (trusted publishing / OIDC)
-        run: npm publish --access public --provenance
+        if: inputs.dry_run != true
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: npm publish "package/${TARBALL}" --ignore-scripts --access public --provenance
+
+      - name: Dry-run publish (no upload)
+        if: inputs.dry_run == true && needs.build.outputs.already_published != 'true'
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: npm publish "package/${TARBALL}" --ignore-scripts --access public --dry-run
 
       - name: Publish Summary
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          ALREADY_PUBLISHED: ${{ needs.build.outputs.already_published == 'true' }}
         run: |
           {
-            echo "## Publish Summary"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "## Publish Summary (DRY RUN, nothing uploaded)"
+            else
+              echo "## Publish Summary"
+            fi
             echo ""
-            echo "- Package: @concurrence-hq/scribe-typescript-sdk@${{ steps.release.outputs.version }}"
-            echo "- Tag: ${{ steps.release.outputs.tag }}"
+            if [ "$DRY_RUN" = "true" ] && [ "$ALREADY_PUBLISHED" = "true" ]; then
+              echo "- DRY RUN: version ${VERSION} already on npm, publish step skipped"
+            fi
+            echo "- Package: @concurrence-hq/scribe-typescript-sdk@${VERSION}"
+            echo "- Tag: ${TAG}"
+            echo "- Tarball sha256: ${SHA256}"
             echo "- Auth: npm trusted publishing (OIDC)"
             echo "- Provenance: requested"
           } >> "$GITHUB_STEP_SUMMARY"
