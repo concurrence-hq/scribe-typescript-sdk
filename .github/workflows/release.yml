@@ -35,8 +35,11 @@ name: Release
 #
 # Dry run: dispatch from an existing v* tag with `dry_run: true`. Everything runs,
 # including the `npm-publish` approval gate, but the last step is
-# `npm publish --dry-run`, so nothing is uploaded. An already-published version
-# is a warning instead of an error in dry-run mode.
+# `npm publish --dry-run`, so nothing is uploaded. In dry-run mode an
+# already-published version is a warning, not an error: the build job reports
+# `already_published=true` and the publish job skips the `npm publish --dry-run`
+# step (newer npm can reject dry runs over an existing version) while still
+# exercising the approval gate, artifact download and sha256 check.
 
 on:
   push:
@@ -211,7 +214,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       tarball: ${{ steps.pack.outputs.tarball }}
       sha256: ${{ steps.pack.outputs.sha256 }}
-
+      already_published: ${{ steps.validate.outputs.already_published }}
     steps:
       - name: Resolve release tag
         id: release
@@ -267,6 +270,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Validate release package
+        id: validate
         env:
           VERSION: ${{ steps.release.outputs.version }}
           DRY_RUN: ${{ inputs.dry_run == true }}
@@ -295,7 +299,8 @@ jobs:
 
           if [ "$VIEW_FOUND" = "true" ]; then
             if [ "$DRY_RUN" = "true" ]; then
-              echo "::warning::@concurrence-hq/scribe-typescript-sdk@${VERSION} is already published; continuing because this is a dry run."
+              echo "::warning::@concurrence-hq/scribe-typescript-sdk@${VERSION} is already published; continuing because this is a dry run (the npm publish --dry-run step will be skipped)."
+              echo "already_published=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "::error::@concurrence-hq/scribe-typescript-sdk@${VERSION} is already published on npm."
@@ -399,7 +404,7 @@ jobs:
         run: npm publish "package/${TARBALL}" --ignore-scripts --access public --provenance
 
       - name: Dry-run publish (no upload)
-        if: inputs.dry_run == true
+        if: inputs.dry_run == true && needs.build.outputs.already_published != 'true'
         env:
           TARBALL: ${{ needs.build.outputs.tarball }}
         run: npm publish "package/${TARBALL}" --ignore-scripts --access public --dry-run
@@ -410,6 +415,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
           SHA256: ${{ needs.build.outputs.sha256 }}
           DRY_RUN: ${{ inputs.dry_run == true }}
+          ALREADY_PUBLISHED: ${{ needs.build.outputs.already_published == 'true' }}
         run: |
           {
             if [ "$DRY_RUN" = "true" ]; then
@@ -418,6 +424,9 @@ jobs:
               echo "## Publish Summary"
             fi
             echo ""
+            if [ "$DRY_RUN" = "true" ] && [ "$ALREADY_PUBLISHED" = "true" ]; then
+              echo "- DRY RUN: version ${VERSION} already on npm, publish step skipped"
+            fi
             echo "- Package: @concurrence-hq/scribe-typescript-sdk@${VERSION}"
             echo "- Tag: ${TAG}"
             echo "- Tarball sha256: ${SHA256}"
