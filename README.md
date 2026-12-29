@@ -370,13 +370,17 @@ third-party release action:
    the corresponding `package.json` / `package-lock.json` version bump. Changes
    outside `src/` do not trigger the automated release flow.
 3. The workflow pushes the annotated tag and creates a GitHub Release whose
-   generated notes cover the commits since the previous release tag. It then
-   re-validates the package
-   (`build → typecheck → test → publint + attw + npm pack`) and runs
-   `npm publish --provenance --access public` automatically.
+   generated notes cover the commits since the previous release tag. A `build`
+   job with no publish credential then re-validates the package
+   (`build → typecheck → test → publint + attw + npm pack`) and uploads the
+   tarball with its sha256. A separate `publish` job, which runs no dependency
+   code and waits for approval in the `npm-publish` environment, verifies the
+   sha256 and runs `npm publish <tarball> --provenance --access public`.
 
 The workflow can still be dispatched manually from a `vX.Y.Z` tag as a recovery
-path. The tag must match the version in `package.json`.
+path. The tag must match the version in `package.json`. Dispatch with
+`dry_run: true` to exercise the whole pipeline, including the approval gate,
+ending in `npm publish --dry-run` so nothing is uploaded.
 
 Publishing uses **npm [trusted publishing](https://docs.npmjs.com/trusted-publishers)
 (OIDC)** — there is no npm token. The workflow authenticates with its
@@ -386,8 +390,8 @@ CI publishing depends on two one-time setup steps (no repo secrets):
 
 - **Configure a trusted publisher** for `@concurrence-hq/scribe-typescript-sdk` on npmjs.com
   (Package → Settings → Trusted Publisher) pointing at this repository
-  (`concurrence-hq/scribe-typescript-sdk`) and workflow filename `release.yml`, with
-  no environment, and tick `npm publish` under **Allowed actions**. This is the
+  (`concurrence-hq/scribe-typescript-sdk`), workflow filename `release.yml` and
+  environment `npm-publish`, and tick `npm publish` under **Allowed actions**. This is the
   account/ops action that replaces provisioning a token. `repository.url` in
   `package.json` must name the same GitHub repository, or npm rejects the
   provenance. npm only allows this on a package that already exists, so the
