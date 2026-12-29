@@ -13,9 +13,11 @@ name: Release
 # One-time setup (human/ops, done on npmjs.com — NOT a repo secret): configure a
 # **trusted publisher** for `@concurrence-hq/scribe-typescript-sdk` at
 # https://www.npmjs.com/package/@concurrence-hq/scribe-typescript-sdk/access pointing at this repo
-# (concurrence-hq/scribe-typescript-sdk) and workflow filename `release.yml`, with no
-# environment, and tick `npm publish` under Allowed actions (entries created after
-# 2026-09-03 default to stage-only, which fails with E403). The repository must be
+# (concurrence-hq/scribe-typescript-sdk) and workflow filename `release.yml`, with the
+# environment left empty or set to `npm-publish`, and tick `npm publish` under Allowed
+# actions (entries created after 2026-09-03 default to stage-only, which fails with
+# E403). The publish job runs in the `npm-publish` GitHub environment; configure
+# required reviewers on it so every publish needs a human approval. The repository must be
 # PUBLIC for OIDC provenance + trusted publishing. `repository.url` in package.json
 # must name the same GitHub repo; npm rejects the provenance otherwise.
 #
@@ -186,6 +188,8 @@ jobs:
       needs.create-release.outputs.tag_name != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Approval gate: publishes wait for a required reviewer on this environment.
+    environment: npm-publish
     permissions:
       contents: read
       id-token: write # required for npm trusted publishing (OIDC) + provenance
@@ -239,12 +243,25 @@ jobs:
           cache: 'npm'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Install npm 11
-        # Trusted publishing (OIDC) requires npm >= 11.5.1.
-        run: npm install --global npm@11.13.0
+      - name: Require npm >= 11.5.1
+        # Trusted publishing (OIDC) requires npm >= 11.5.1. Node 24.5+ bundles it,
+        # so use the npm shipped with setup-node instead of fetching one from the
+        # registry inside a job that holds id-token: write.
+        run: |
+          NPM_VERSION=$(npm --version)
+          IFS=. read -r NPM_MAJOR NPM_MINOR NPM_PATCH <<EOF
+          $NPM_VERSION
+          EOF
+          if [ "$NPM_MAJOR" -lt 11 ] || { [ "$NPM_MAJOR" -eq 11 ] && { [ "$NPM_MINOR" -lt 5 ] || { [ "$NPM_MINOR" -eq 5 ] && [ "${NPM_PATCH%%-*}" -lt 1 ]; }; }; }; then
+            echo "::error::npm ${NPM_VERSION} is older than 11.5.1 (required for trusted publishing)."
+            exit 1
+          fi
+          echo "npm ${NPM_VERSION} supports trusted publishing."
 
       - name: Install dependencies
-        run: npm ci
+        # --ignore-scripts: never run dependency lifecycle scripts while OIDC
+        # publish credentials are available. The build runs explicitly below.
+        run: npm ci --ignore-scripts
 
       - name: Verify OIDC is available
         run: |
